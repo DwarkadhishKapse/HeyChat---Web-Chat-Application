@@ -78,9 +78,10 @@ export const sendFileMessage = async (req, res) => {
 
 export const getMessages = async (req, res) => {
   const messages = await Message.find({ chat: req.chat._id })
-    .populate("sender", participantFields)
     .sort({ createdAt: 1, _id: 1 });
-  res.json(messages);
+  const senderIds = messages.map((message) => String(message.sender));
+  await Message.populate(messages, { path: "sender", select: participantFields });
+  res.json(messages.map((message, index) => ({ ...message.toObject(), senderId: senderIds[index] })));
 };
 
 export const markAsDelivered = async (req, res) => {
@@ -101,7 +102,7 @@ export const markAsDelivered = async (req, res) => {
 
   if (delivered) {
     getIO()?.to(String(message.sender)).emit("message-delivered", {
-      ...delivered.toObject(), chat: { _id: String(message.chat) },
+      ...delivered.toObject(), senderId: String(message.sender), chat: { _id: String(message.chat) },
     });
   }
   res.sendStatus(204);

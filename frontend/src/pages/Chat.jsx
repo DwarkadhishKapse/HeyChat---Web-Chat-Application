@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import ChatLayout from "../components/layout/ChatLayout";
 import Sidebar from "../components/sidebar/Sidebar";
 import ChatHeader from "../components/chat/ChatHeader";
@@ -8,6 +8,7 @@ import { markAsDelivered } from "../api/message.api";
 import socket from "../socket";
 import { useAuth } from "../context/useAuth";
 import accountId from "../context/accountId";
+import { isOwnMessage } from "../components/chat/messageIdentity";
 
 function putChat(chats, chat) {
   const existing = chats.find((item) => item._id === chat._id);
@@ -30,17 +31,22 @@ export default function Chat() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const pendingUpdates = useRef(null);
   const selectedChat = chats.find((chat) => chat._id === selectedId);
+
+  const applyUpdate = useCallback((update) => {
+    pendingUpdates.current?.push(update);
+    setChats(update);
+  }, []);
 
   useEffect(() => {
     let request;
-    let pendingUpdates;
     async function refreshChats() {
       request?.abort();
       const controller = new AbortController();
       request = controller;
       const updates = [];
-      pendingUpdates = updates;
+      pendingUpdates.current = updates;
       try {
         const data = await getMyChats(controller.signal);
         if (controller.signal.aborted) return;
@@ -50,16 +56,12 @@ export default function Chat() {
         if (!controller.signal.aborted) setError(failure.response?.data?.message || "Couldn’t load conversations.");
       } finally {
         if (!controller.signal.aborted) {
-          pendingUpdates = undefined;
+          pendingUpdates.current = null;
           setLoading(false);
         }
       }
     }
 
-    const applyUpdate = (update) => {
-      pendingUpdates?.push(update);
-      setChats(update);
-    };
     const handleConnect = () => {
       setStatus("Connected");
       refreshChats();
@@ -75,7 +77,7 @@ export default function Chat() {
         : chat),
     );
     const handleMessage = (message) => {
-      if (accountId(message.sender) !== userId && !message.delivered) {
+      if (!isOwnMessage(message, userId) && !message.delivered) {
         markAsDelivered(message._id).catch(() => {});
       }
     };
@@ -92,6 +94,7 @@ export default function Chat() {
 
     return () => {
       request?.abort();
+      pendingUpdates.current = null;
       socket.off("connect", handleConnect);
       socket.off("disconnect", handleDisconnect);
       socket.off("connect_error", handleDisconnect);
@@ -101,10 +104,10 @@ export default function Chat() {
       socket.off("new-message", handleMessage);
       socket.disconnect();
     };
-  }, [userId, attempt]);
+  }, [userId, attempt, applyUpdate]);
 
   function openChat(chat) {
-    setChats((previous) => previous.some((item) => item._id === chat._id) ? previous : putChat(previous, chat));
+    applyUpdate((previous) => previous.some((item) => item._id === chat._id) ? previous : putChat(previous, chat));
     setSelectedId(chat._id);
   }
 

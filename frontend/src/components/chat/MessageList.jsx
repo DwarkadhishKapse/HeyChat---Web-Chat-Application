@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getMessages, sendMessage, sendFileMessage, markSeen } from "../../api/message.api";
 import { useAuth } from "../../context/useAuth";
 import accountId from "../../context/accountId";
+import { conversationIdOf, isOwnMessage } from "./messageIdentity";
 import MessageBubble from "./MessageBubble";
 import ChatInput from "./ChatInput";
 import ImageModal from "./ImageModal";
@@ -41,7 +42,7 @@ export default function MessageList({ chatId }) {
   const [visible, setVisible] = useState(() => !document.hidden);
   const listRef = useRef(null);
   const atBottom = useRef(true);
-  const unread = messages.findLast((message) => accountId(message.sender) !== userId && !message.seen);
+  const unread = messages.findLast((message) => !isOwnMessage(message, userId) && !message.seen);
 
   useEffect(() => {
     let request;
@@ -71,15 +72,15 @@ export default function MessageList({ chatId }) {
       join();
     };
     const onMessage = (message) => {
-      if (message.chat?._id === chatId) setMessages((previous) => mergeMessages(previous, [message]));
+      if (conversationIdOf(message) === chatId) setMessages((previous) => mergeMessages(previous, [message]));
     };
     const onDelivered = (message) => {
-      if (message.chat?._id === chatId) setMessages((previous) => mergeMessages(previous, [message]));
+      if (conversationIdOf(message) === chatId) setMessages((previous) => mergeMessages(previous, [message]));
     };
     const onSeen = (receipt) => {
       if (receipt.chatId !== chatId || receipt.readerId === userId) return;
       setMessages((previous) => previous.map((message) =>
-        accountId(message.sender) === userId && (!receipt.createdAt || compareMessages(message, { _id: receipt.messageId, createdAt: receipt.createdAt }) <= 0)
+        isOwnMessage(message, userId) && (!receipt.createdAt || compareMessages(message, { _id: receipt.messageId, createdAt: receipt.createdAt }) <= 0)
           ? { ...message, seen: true, delivered: true }
           : message,
       ));
@@ -130,7 +131,7 @@ export default function MessageList({ chatId }) {
     markSeen(chatId, unreadId).then(() => {
       if (!active) return;
       setMessages((previous) => previous.map((message) =>
-        accountId(message.sender) !== userId && compareMessages(message, { _id: unreadId, createdAt: unreadAt }) <= 0
+        !isOwnMessage(message, userId) && compareMessages(message, { _id: unreadId, createdAt: unreadAt }) <= 0
           ? { ...message, seen: true, delivered: true }
           : message,
       ));
@@ -161,7 +162,7 @@ export default function MessageList({ chatId }) {
         {messages.map((message) => (
           <MessageBubble key={message._id} message={message}
             time={new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-            isOwn={accountId(message.sender) === userId} delivered={message.delivered} seen={message.seen}
+            isOwn={isOwnMessage(message, userId)} delivered={message.delivered} seen={message.seen}
             onImageClick={(url) => setPreview({ type: "image", url })}
             onVideoClick={(url) => setPreview({ type: "video", url })}
           />

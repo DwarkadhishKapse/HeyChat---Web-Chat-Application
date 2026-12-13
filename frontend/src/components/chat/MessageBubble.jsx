@@ -7,10 +7,10 @@ export default function MessageBubble({ message, time, isOwn, delivered, seen, o
   const bubble = isOwn ? "rounded-br-md bg-emerald-900" : "rounded-bl-md bg-[#252a30]";
 
   return (
-    <div className={`mb-2 flex w-full shrink-0 ${alignment}`}>
+    <article aria-label={isOwn ? "Sent message" : "Received message"} className={`mb-2 flex w-full shrink-0 ${alignment}`}>
       <div className={`min-w-0 max-w-[85%] wrap-anywhere rounded-2xl px-3 py-2 text-sm text-white sm:max-w-[70%] ${bubble}`}>
         {(!messageType || messageType === "text") && (
-          <div className="message-text">
+          <div className="message-text" dir="auto">
             <ReactMarkdown disallowedElements={["img"]}>{content}</ReactMarkdown>
           </div>
         )}
@@ -47,6 +47,6 @@ export default function MessageBubble({ message, time, isOwn, delivered, seen, o
           )}
         </div>
       </div>
-    </div>
+    </article>
   );
 }

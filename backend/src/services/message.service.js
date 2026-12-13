@@ -19,7 +19,7 @@ export async function publishMessage(chat, message, preview) {
   const summary = updated ?? await Chat.findById(chatId).populate("participants", participantFields);
 
   await message.populate("sender", participantFields);
-  const payload = { ...message.toObject(), chat: { _id: chatId } };
+  const payload = { ...message.toObject(), senderId, chat: { _id: chatId } };
   const io = getIO();
 
   if (io && summary) {
