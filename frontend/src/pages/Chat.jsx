@@ -26,7 +26,7 @@ export default function Chat() {
   const userId = accountId(user);
   const [selectedId, setSelectedId] = useState(null);
   const [chats, setChats] = useState([]);
-  const [onlineUsers, setOnlineUsers] = useState([]);
+  const [onlineUsers, setOnlineUsers] = useState(null);
   const [status, setStatus] = useState("Connecting");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -67,8 +67,11 @@ export default function Chat() {
       refreshChats();
     };
     const handleDisconnect = () => {
-      setStatus("Reconnecting");
-      setOnlineUsers([]);
+      setStatus(socket.active ? "Reconnecting" : "Disconnected");
+      setOnlineUsers(null);
+    };
+    const handlePresence = (ids) => {
+      if (Array.isArray(ids) && ids.includes(userId)) setOnlineUsers(new Set(ids));
     };
     const handleChatUpdate = (chat) => applyUpdate((previous) => putChat(previous, chat));
     const handleUnread = ({ chatId, unreadCount }) => applyUpdate((previous) =>
@@ -85,7 +88,7 @@ export default function Chat() {
     socket.on("connect", handleConnect);
     socket.on("disconnect", handleDisconnect);
     socket.on("connect_error", handleDisconnect);
-    socket.on("online-users", setOnlineUsers);
+    socket.on("online-users", handlePresence);
     socket.on("chat-updated", handleChatUpdate);
     socket.on("unread-count-updated", handleUnread);
     socket.on("new-message", handleMessage);
@@ -98,7 +101,7 @@ export default function Chat() {
       socket.off("connect", handleConnect);
       socket.off("disconnect", handleDisconnect);
       socket.off("connect_error", handleDisconnect);
-      socket.off("online-users", setOnlineUsers);
+      socket.off("online-users", handlePresence);
       socket.off("chat-updated", handleChatUpdate);
       socket.off("unread-count-updated", handleUnread);
       socket.off("new-message", handleMessage);
@@ -120,6 +123,7 @@ export default function Chat() {
           loading={loading}
           error={error}
           status={status}
+          onlineUsers={onlineUsers}
           selectedId={selectedId}
           onSelectChat={openChat}
           onRetry={() => setAttempt((value) => value + 1)}

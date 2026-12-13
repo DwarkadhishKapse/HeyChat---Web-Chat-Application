@@ -10,11 +10,14 @@ export async function sendMessage(data) {
   return res.data;
 }
 
-export async function sendFileMessage(chatId, file, clientId) {
+export async function sendFileMessage(chatId, file, clientId, onUploadProgress) {
   const form = new FormData();
   form.append("clientId", clientId);
   form.append("file", file);
-  const res = await api.post("/messages/" + chatId + "/attachments", form, { timeout: 60000 });
+  const res = await api.post("/messages/" + chatId + "/attachments", form, {
+    timeout: 60000,
+    onUploadProgress: ({ progress }) => onUploadProgress?.(progress ?? null),
+  });
   return res.data;
 }
 

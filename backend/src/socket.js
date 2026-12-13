@@ -12,7 +12,8 @@ export const initSocket = (httpServer) => {
     cors: { origin: origins },
     allowRequest: (req, done) => done(null, !req.headers.origin || origins.includes(req.headers.origin)),
   });
-  const onlineUsers = new Map();
+  const connectionsByUser = new Map();
+  const onlineUserIds = () => [...connectionsByUser.keys()];
 
   io.use(async (socket, next) => {
     try {
@@ -30,9 +31,24 @@ export const initSocket = (httpServer) => {
 
   io.on("connection", async (socket) => {
     const { userId } = socket;
+    socket.once("disconnect", () => {
+      const connections = connectionsByUser.get(userId);
+      if (!connections?.delete(socket.id) || connections.size) return;
+      connectionsByUser.delete(userId);
+      io.emit("online-users", onlineUserIds());
+    });
+
     await socket.join(userId);
-    onlineUsers.set(userId, (onlineUsers.get(userId) ?? 0) + 1);
-    io.emit("online-users", [...onlineUsers.keys()]);
+    if (!socket.connected) return;
+
+    const existing = connectionsByUser.get(userId);
+    if (existing) {
+      existing.add(socket.id);
+      socket.emit("online-users", onlineUserIds());
+    } else {
+      connectionsByUser.set(userId, new Set([socket.id]));
+      io.emit("online-users", onlineUserIds());
+    }
 
     let activeChatId;
     let requestedChatId;
@@ -80,12 +96,6 @@ export const initSocket = (httpServer) => {
     });
 
     socket.on("disconnecting", leaveActiveChat);
-    socket.on("disconnect", () => {
-      const remaining = onlineUsers.get(userId) - 1;
-      if (remaining > 0) onlineUsers.set(userId, remaining);
-      else onlineUsers.delete(userId);
-      io.emit("online-users", [...onlineUsers.keys()]);
-    });
   });
 
   return io;

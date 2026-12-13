@@ -6,8 +6,9 @@ import ContactAvatar from "./ContactAvatar";
 import { conversationContact } from "./contactIdentity";
 import UserList from "./UserList";
 import usePeople from "./usePeople";
+import contactPresence from "./contactPresence";
 
-export default function Sidebar({ chats, loading, error, status, selectedId, onSelectChat, onRetry }) {
+export default function Sidebar({ chats, loading, error, status, onlineUsers, selectedId, onSelectChat, onRetry }) {
   const { user, signOut } = useAuth();
   const userId = accountId(user);
   const directory = usePeople(userId);
@@ -50,7 +51,7 @@ export default function Sidebar({ chats, loading, error, status, selectedId, onS
     }
   }
 
-  const peopleProps = { error: directory.error, onRetry: directory.retry, onSelectUser: startChat, startingId };
+  const peopleProps = { error: directory.error, onRetry: directory.retry, onSelectUser: startChat, startingId, onlineUsers };
   const searchLabel = showingPeople ? "Find people" : "Search conversations";
 
   return (
@@ -98,7 +99,7 @@ export default function Sidebar({ chats, loading, error, status, selectedId, onS
             {!loading && !error && !results.length && <p className="p-3 text-sm text-zinc-400">{search ? "No matching conversations." : unreadOnly ? "You’re all caught up." : "Start a conversation with someone in People."}</p>}
             {results.map(({ chat, contact, unread }) => (
               <button key={chat._id} type="button" aria-current={selectedId === chat._id ? "true" : undefined} onClick={() => onSelectChat(chat)} className={"mb-1 flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left " + (selectedId === chat._id ? "bg-emerald-950/70" : "hover:bg-white/5")}>
-                <ContactAvatar contact={contact} />
+                <ContactAvatar contact={contact} presence={contactPresence(contact, onlineUsers)} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-semibold">{contact.name}</span>
                   <span className="mt-0.5 block truncate text-xs text-zinc-400">{chat.lastMessage || "No messages yet"}</span>

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { sessionAccount } from "../src/context/accountId.js";
 import { conversationIdOf, isOwnMessage } from "../src/components/chat/messageIdentity.js";
 import { conversationContact, directoryPeople } from "../src/components/sidebar/contactIdentity.js";
+import contactPresence from "../src/components/sidebar/contactPresence.js";
 
 const suku = { id: "suku-id", name: "Suku" };
 const smith = { _id: "smith-id", name: "Smith" };
@@ -42,4 +43,11 @@ test("the sidebar uses the peer's identity and hides legacy self chats", () => {
 test("the people picker excludes the viewer and HeyAI and deduplicates accounts", () => {
   assert.deepEqual(directoryPeople([suku, { ...suku, _id: suku.id }, smith, heyAI, null], "suku-id"), [smith]);
   assert.deepEqual(directoryPeople([suku, smith, heyAI], "smith-id"), [suku]);
+});
+
+test("presence distinguishes a disconnected viewer from an offline contact", () => {
+  assert.equal(contactPresence(smith, null), null);
+  assert.equal(contactPresence(smith, new Set()), "Offline");
+  assert.equal(contactPresence(smith, new Set(["smith-id"])), "Online");
+  assert.equal(contactPresence(heyAI, new Set(["assistant-id"])), null);
 });

@@ -17,7 +17,8 @@ The application combines real-time communication, persistent conversation histor
 - Message delivery and seen indicators
 - Message timestamps and stored conversation history
 - Real-time typing indicators with usernames
-- Online and offline user status
+- Live online and offline indicators in chat headers and the sidebar. An account stays online while any of its sessions are connected.
+- Animated feedback while text messages are sending
 - Unread message counts
 - Latest message preview in the chat sidebar
 - Conversation search by contact name or latest message, plus an unread filter
@@ -32,6 +33,7 @@ The application combines real-time communication, persistent conversation histor
 - Image, video, and document sharing
 - Cloudinary-based media storage for supported files up to 10 MB
 - Image and video previews
+- Image, video, and attachment upload progress, followed by a finishing state while the server saves the message
 - Downloadable file attachments
 - Emoji picker and emoji messaging
 - Markdown rendering for formatted messages
@@ -44,7 +46,7 @@ The application combines real-time communication, persistent conversation histor
 - AI typing indicator
 - Persistent AI conversation history in MongoDB
 - Integration with the existing messaging interface
-- Dedicated AI avatar and always-online display status
+- Dedicated AI avatar and assistant label
 
 ### Authentication and User Interface
 
@@ -53,7 +55,7 @@ The application combines real-time communication, persistent conversation histor
 - Password hashing using bcryptjs
 - Protected application routes
 - Conversation access restricted to participants
-- Dark interface with mobile-friendly navigation and sign-out
+- Responsive sign-in and sign-up pages, mobile-friendly chat navigation, and sign-out
 - Chat background and reusable React components
 
 ## Tech Stack

@@ -143,8 +143,8 @@ export default function MessageList({ chatId }) {
     if (atBottom.current && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
   }, [messages, loading, typing, aiTyping, aiError]);
 
-  async function send(text, file, clientId) {
-    const message = file ? await sendFileMessage(chatId, file, clientId)
+  async function send(text, file, clientId, onUploadProgress) {
+    const message = file ? await sendFileMessage(chatId, file, clientId, onUploadProgress)
       : await sendMessage({ chatId, content: text, clientId });
     atBottom.current = true;
     setMessages((previous) => mergeMessages(previous, [message]));
