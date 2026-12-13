@@ -1,30 +1,27 @@
-import { useEffect, useState } from "react";
-import { getUsers } from "../../api/user.api";
+import accountId from "../../context/accountId";
+import ContactAvatar from "./ContactAvatar";
 
-export default function UserList({ onSelectUser, disabled }) {
-  const [users, setUsers] = useState(null);
-  const [error, setError] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  const [query, setQuery] = useState("");
-  const results = users?.filter((person) => person.name.toLowerCase().includes(query.trim().toLowerCase()));
-
-  useEffect(() => {
-    const controller = new AbortController();
-    getUsers(controller.signal).then(setUsers).catch(() => {
-      if (!controller.signal.aborted) setError("Couldn’t load people.");
-    });
-    return () => controller.abort();
-  }, [attempt]);
+export default function UserList({ people, error, onRetry, onSelectUser, startingId, query = "", emptyLabel = "No other people have joined yet." }) {
+  const search = query.trim().toLowerCase();
+  const results = people?.filter((person) => person.name?.toLowerCase().includes(search));
 
   return (
-    <div className="space-y-2 p-2">
-      <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find people" aria-label="Find people" className="w-full rounded-lg border border-white/10 bg-[#101316] px-3 py-2 text-sm" />
-      {!users && !error && <p role="status" className="p-2 text-sm text-zinc-400">Loading people…</p>}
-      {error && <p role="alert" className="p-2 text-sm text-rose-300">{error} <button type="button" onClick={() => { setError(""); setAttempt((value) => value + 1); }} className="underline">Retry</button></p>}
-      {results?.length === 0 && <p className="p-2 text-sm text-zinc-400">No people found.</p>}
-      {results?.map((person) => (
-        <button key={person._id} type="button" disabled={disabled} onClick={() => onSelectUser(person)} className="block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-white/5 disabled:opacity-50">{person.name}</button>
-      ))}
+    <div className="space-y-1">
+      {!people && !error && <p role="status" className="p-3 text-sm text-zinc-400">Loading people…</p>}
+      {error && <p role="alert" className="p-3 text-sm text-rose-300">{error} <button type="button" onClick={onRetry} className="underline">Retry</button></p>}
+      {results?.length === 0 && (
+        <p className="p-3 text-sm text-zinc-400">{search ? "No people match your search." : emptyLabel}</p>
+      )}
+      {results?.map((person) => {
+        const id = accountId(person);
+        return (
+          <button key={id} type="button" disabled={Boolean(startingId)} aria-busy={startingId === id} onClick={() => onSelectUser(person)} className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm hover:bg-white/5 disabled:opacity-60">
+            <ContactAvatar contact={person} />
+            <span className="min-w-0 flex-1 truncate font-medium">{person.name}</span>
+            {startingId === id && <span className="text-xs text-zinc-400">Opening…</span>}
+          </button>
+        );
+      })}
     </div>
   );
 }
