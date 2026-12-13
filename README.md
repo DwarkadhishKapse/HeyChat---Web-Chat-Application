@@ -21,6 +21,8 @@ The application combines real-time communication, persistent conversation histor
 - Unread message counts
 - Latest message preview in the chat sidebar
 - Conversation search by contact name or latest message, plus an unread filter
+- A searchable People directory that updates when someone signs up and excludes your own account
+- New direct conversations appear for both participants as soon as they are opened
 - Automatic history and sidebar refresh after reconnecting
 - Retryable sends that preserve the current draft and prevent duplicate messages
 - Automatic scrolling to recent messages
@@ -178,7 +180,7 @@ Both apps include a `.env.example` template. Text chat requires MongoDB and a JW
 
 ## Checks
 
-From the repository root, run `npm --prefix frontend run lint` and `npm --prefix frontend run build`. GitHub Actions runs these checks alongside backend syntax checks.
+From the repository root, run `npm --prefix frontend test`, `npm --prefix frontend run lint`, and `npm --prefix frontend run build`. GitHub Actions also runs the backend tests and syntax checks.
 
 ## Deployment
 
