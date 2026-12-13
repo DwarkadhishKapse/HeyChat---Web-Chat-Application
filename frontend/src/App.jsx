@@ -27,7 +27,7 @@ export default function App() {
       <Route path="/chat" element={
         <ProtectedRoute>
           <Suspense fallback={<p role="status" className="grid min-h-dvh place-items-center">Opening conversations…</p>}>
-            <Chat />
+            {user && <Chat key={user._id} />}
           </Suspense>
         </ProtectedRoute>
       } />
