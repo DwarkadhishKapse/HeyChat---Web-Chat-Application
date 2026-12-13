@@ -1,14 +1,27 @@
-import React from "react";
+import "./auth.css";
 
-const AuthLayout = ({ title, children }) => {
+export default function AuthLayout({ title, description, children }) {
   return (
-    <div className="min-h-screen flex items-center justify-center bg-black">
-      <div className="w-full max-w-md bg-[#0f0f0f] p-8 rounded-2xl border border-gray-800">
-        <h1 className="text-2xl font-semibold text-center mb-6">{title}</h1>
-        {children}
+    <main className="auth-page">
+      <div className="auth-shell">
+        <aside className="auth-art" aria-label="About HeyChat">
+          <div className="auth-art-copy">
+            <p>Real-time conversations.</p>
+            <span>Chat with friends, share files, and ask HeyAI.</span>
+          </div>
+        </aside>
+        <section className="auth-panel" aria-labelledby="auth-title">
+          <div className="auth-inner">
+            <div className="auth-brand">
+              <img src="/heychat.svg" width="36" height="36" alt="" />
+              <span>HeyChat</span>
+            </div>
+            <h1 id="auth-title">{title}</h1>
+            <p className="auth-description">{description}</p>
+            {children}
+          </div>
+        </section>
       </div>
-    </div>
+    </main>
   );
-};
-
-export default AuthLayout;
+}

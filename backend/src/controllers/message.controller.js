@@ -1,235 +1,150 @@
 import Message from "../models/message.model.js";
-import Chat from "../models/chat.model.js";
 import { getIO } from "../socket.js";
-import User from "../models/user.model.js";
+import { isId, findMemberChat } from "../middleware/chatAccess.js";
+import { storeAttachment } from "../middleware/upload.js";
+import { countUnread, participantFields, publishMessage } from "../services/message.service.js";
 import { triggerAIResponse } from "../services/ai/aiTrigger.service.js";
 
-/* send message controller -
-  Handles - Message creation, Unread count increment, socket events
-*/
-export const sendMessage = async (req, res) => {
-  try {
-    const { chatId, content } = req.body;
-
-    if (!chatId || !content) {
-      return res
-        .status(400)
-        .json({ message: "Chat ID and content are required" });
-    }
-
-    // creating message
-    const message = await Message.create({
-      chat: chatId,
-      sender: req.user._id,
-      content,
-    });
-
-    // now chats always knows its latest message
-    await Chat.findByIdAndUpdate(chatId, {
-      lastMessage: content,
-      lastMessageAt: new Date(),
-    });
-
-    // populate message for frontend
-    const fullMessage = await Message.findById(message._id)
-      .populate("sender", "name email")
-      .populate("chat");
-
-    // fetch chat to identify receiver
-    const chat = await Chat.findById(chatId);
-    const senderId = req.user._id.toString();
-
-    const receiverId = chat.participants.find(
-      (id) => id.toString() !== senderId,
-    );
-
-    // socket instance
-    const io = getIO();
-
-    // here check if receiver is inside this chat room
-    const room = io.sockets.adapter.rooms.get(chatId);
-
-    let receiverInRoom = false;
-
-    if (room) {
-      for (const socketId of room) {
-        const socket = io.sockets.sockets.get(socketId);
-
-        if (socket?.userId === receiverId.toString()) {
-          receiverInRoom = true;
-          break;
-        }
-      }
-    }
-
-    /* Here I implement Unread logic
-      If receiver not in chat -> unread count
-      If receiver in chat -> do nothing
-    */
-
-    if (!receiverInRoom) {
-      const currentUnread = chat.unreadCount.get(receiverId.toString()) || 0;
-
-      chat.unreadCount.set(receiverId.toString(), currentUnread + 1);
-
-      await chat.save();
-
-      // notify receiver sidebar only
-      io.to(receiverId.toString()).emit("unread-count-updated", {
-        chatId,
-        unreadCount: chat.unreadCount.get(receiverId.toString()),
-      });
-    }
-
-    // Emit message to chat room
-    io.to(chatId).emit("new-message", fullMessage);
-
-    res.status(201).json(fullMessage);
-
-    const receiver = await User.findById(receiverId);
-
-    if (receiver.isAI && !req.user.isAI) {
-      triggerAIResponse({
-        chatId,
-        senderId: req.user._id,
-        message: content,
-      }).catch((error) => {
-        console.error("AI trigger failed:", error);
-      });
-    }
-  } catch (error) {
-    console.error("Send message error", error);
-    res.status(500).json({ message: "Server error" });
+function messageIdentity(req, res) {
+  const { clientId } = req.body ?? {};
+  if (clientId !== undefined && (typeof clientId !== "string" ||
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(clientId))) {
+    res.status(400).json({ message: "Invalid message identifier" });
+    return null;
   }
+  return { chat: req.chat._id, sender: req.user._id, ...(clientId && { clientId }) };
+}
+
+async function resend(res, chat, message) {
+  res.json(await publishMessage(chat, message, message.content || message.fileName));
+}
+
+export const sendMessage = async (req, res) => {
+  const content = typeof req.body?.content === "string" ? req.body.content.trim() : "";
+  if (!content || content.length > 4000) {
+    return res.status(400).json({ message: "Enter a message between 1 and 4,000 characters" });
+  }
+
+  const { chat } = req;
+  const identity = messageIdentity(req, res);
+  if (!identity) return;
+  let message;
+  try {
+    message = await Message.create({ ...identity, content });
+  } catch (error) {
+    if (error.code !== 11000 || !identity.clientId) throw error;
+    const existing = await Message.findOne(identity);
+    if (!existing) throw error;
+    return resend(res, chat, existing);
+  }
+  res.status(201).json(await publishMessage(chat, message, content));
+  triggerAIResponse({ chat, prompt: message }).catch(() => console.error("Unable to start HeyAI reply"));
 };
 
 export const sendFileMessage = async (req, res) => {
+  const { file, chat } = req;
+  if (!file) return res.status(400).json({ message: "Select a file to upload" });
+
+  const identity = messageIdentity(req, res);
+  if (!identity) return;
+  if (identity.clientId) {
+    const existing = await Message.findOne(identity);
+    if (existing) return resend(res, chat, existing);
+  }
+
+  const messageType = file.mimetype.startsWith("image/") ? "image"
+    : file.mimetype.startsWith("video/") ? "video" : "file";
+  const uploaded = await storeAttachment(file, messageType);
+  let message;
   try {
-    const { chatId } = req.body;
-    const file = req.file;
-
-    if (!file) {
-      return res.status(400).json({ message: "No file received" });
-    }
-
-    const messageType = file.mimetype.startsWith("image")
-      ? "image"
-      : file.mimetype.startsWith("video")
-        ? "video"
-        : "file";
-
-    const message = await Message.create({
-      chat: chatId,
-      sender: req.user._id,
+    message = await Message.create({
+      ...identity,
       messageType,
-      fileUrl: file.path,
+      fileUrl: uploaded.secure_url,
       fileName: file.originalname,
-      fileType: file.mimetype,
       fileSize: file.size,
     });
-
-    await Chat.findByIdAndUpdate(chatId, {
-      lastMessage: messageType === "file" ? "📎 File" : `📷 ${messageType}`,
-      lastMessageAt: new Date(),
-    });
-
-    const fullMessage = await Message.findById(message._id)
-      .populate("sender", "name email")
-      .populate("chat");
-
-    const io = getIO();
-    io.to(chatId).emit("new-message", fullMessage);
-
-    res.status(200).json(fullMessage);
   } catch (error) {
-    console.error("SEND FILE ERROR:", error);
-    res.status(500).json({ message: "File send failed" });
+    await uploaded.remove().catch((error) => console.error("Upload cleanup failed:", error.message));
+    if (error.code === 11000 && identity.clientId) {
+      const existing = await Message.findOne(identity);
+      if (existing) return resend(res, chat, existing);
+    }
+    throw error;
   }
+
+  res.status(201).json(await publishMessage(chat, message, file.originalname));
 };
 
 export const getMessages = async (req, res) => {
-  try {
-    const { chatId } = req.params;
-
-    const messages = await Message.find({ chat: chatId })
-      .populate("sender", "name email")
-      .sort({ createdAt: 1 });
-
-    res.status(200).json(messages);
-  } catch (error) {
-    console.error("Get messages error", error);
-    res.status(500).json({ message: "Server error" });
-  }
+  const messages = await Message.find({ chat: req.chat._id })
+    .sort({ createdAt: 1, _id: 1 });
+  const senderIds = messages.map((message) => String(message.sender));
+  await Message.populate(messages, { path: "sender", select: participantFields });
+  res.json(messages.map((message, index) => ({ ...message.toObject(), senderId: senderIds[index] })));
 };
-
-// This function gets messageId that is delivered and emit message
 
 export const markAsDelivered = async (req, res) => {
-  try {
-    const { messageId } = req.body;
+  const { messageId } = req.body ?? {};
+  if (!isId(messageId)) return res.status(400).json({ message: "A valid message ID is required" });
 
-    const message = await Message.findByIdAndUpdate(
-      messageId,
-      {
-        delivered: true,
-        deliveredAt: new Date(),
-      },
-      { new: true },
-    )
-      .populate("sender", "name email")
-      .populate("chat");
-
-    if (!message) return res.status(404).json({ message: "Message not found" });
-
-    const io = getIO();
-    io.to(message.chat._id.toString()).emit("message-delivered", message);
-
-    res.sendStatus(200);
-  } catch (error) {
-    console.error("Delivery update error", error);
-    res.sendStatus(500);
+  const message = await Message.findById(messageId).select("chat sender");
+  if (!message || message.sender.equals(req.user._id) ||
+      !await findMemberChat(message.chat, req.user._id)) {
+    return res.status(404).json({ message: "Message not found" });
   }
+
+  const delivered = await Message.findOneAndUpdate(
+    { _id: messageId, delivered: false },
+    { delivered: true, deliveredAt: new Date() },
+    { returnDocument: "after" },
+  ).populate("sender", participantFields);
+
+  if (delivered) {
+    getIO()?.to(String(message.sender)).emit("message-delivered", {
+      ...delivered.toObject(), senderId: String(message.sender), chat: { _id: String(message.chat) },
+    });
+  }
+  res.sendStatus(204);
 };
 
-/* This controller handles seen status & Unread count reset */
-
 export const markAsSeen = async (req, res) => {
-  try {
-    const { chatId } = req.body;
+  const { chat, user } = req;
+  const chatId = String(chat._id);
+  const readerId = String(user._id);
+  const { messageId } = req.body ?? {};
+  const incoming = { chat: chat._id, sender: { $ne: user._id } };
 
-    // Mark message as seen
-    await Message.updateMany(
-      {
-        chat: chatId,
-        seen: false,
-        sender: { $ne: req.user._id }, // only messages from other user
-      },
-      {
-        seen: true,
-        seenAt: new Date(),
-      },
-    );
-
-    // Reset unread count for this user
-    await Chat.findByIdAndUpdate(chatId, {
-      $set: {
-        [`unreadCount.${req.user._id}`]: 0,
-      },
-    });
-
-    const io = getIO();
-
-    // Notify chat - seen tick
-    io.to(chatId).emit("messages-seen", { chatId });
-
-    // Notify sidebar (clear unread count)
-    io.to(req.user._id.toString()).emit("unread-count-reset", {
-      chatId,
-    });
-
-    res.sendStatus(200);
-  } catch (error) {
-    console.error("Seen update error", error);
-    res.sendStatus(500);
+  let boundary;
+  if (messageId !== undefined) {
+    if (!isId(messageId)) return res.status(400).json({ message: "A valid message ID is required" });
+    boundary = await Message.findOne({ ...incoming, _id: messageId });
+    if (!boundary) return res.status(404).json({ message: "Message not found" });
+  } else {
+    boundary = await Message.findOne(incoming).sort({ createdAt: -1, _id: -1 });
   }
+  if (!boundary) return res.sendStatus(204);
+
+  const now = new Date();
+  const result = await Message.updateMany({
+    ...incoming,
+    seen: false,
+    $or: [
+      { createdAt: { $lt: boundary.createdAt } },
+      { createdAt: boundary.createdAt, _id: { $lte: boundary._id } },
+    ],
+  }, [{ $set: { seen: true, seenAt: now, delivered: true, deliveredAt: { $ifNull: ["$deliveredAt", now] } } }], {
+    updatePipeline: true,
+  });
+
+  const io = getIO();
+  if (io && result.modifiedCount) {
+    io.to(chat.participants.map(String)).emit("messages-seen", {
+      chatId, readerId, messageId: String(boundary._id), createdAt: boundary.createdAt,
+    });
+    const unreadCount = await countUnread(chatId, readerId);
+    io.to(readerId).emit("unread-count-updated", { chatId, unreadCount });
+    if (unreadCount === 0) io.to(readerId).emit("unread-count-reset", { chatId });
+  }
+  res.sendStatus(204);
 };

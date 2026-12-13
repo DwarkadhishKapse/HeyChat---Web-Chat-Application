@@ -1,69 +1,101 @@
 import { Server } from "socket.io";
 import jwt from "jsonwebtoken";
+import { clientOrigins } from "./config/origins.js";
+import { findMemberChat, isId } from "./middleware/chatAccess.js";
+import User from "./models/user.model.js";
 
 let io;
 
-// keep list of online users in memory
-const onlineUsers = new Map();
-
 export const initSocket = (httpServer) => {
+  const origins = clientOrigins();
   io = new Server(httpServer, {
-    cors: {
-      origin: process.env.CLIENT_URL?.split(","),
-      credentials: true,
-    },
+    cors: { origin: origins },
+    allowRequest: (req, done) => done(null, !req.headers.origin || origins.includes(req.headers.origin)),
   });
+  const connectionsByUser = new Map();
+  const onlineUserIds = () => [...connectionsByUser.keys()];
 
-  io.use((socket, next) => {
-    const token = socket.handshake.auth?.token;
-
-    if (!token) {
-      return next(new Error("No token provided"));
-    }
-
+  io.use(async (socket, next) => {
     try {
-      const decoded = jwt.verify(token, process.env.JWT_SECRET);
-      socket.userId = decoded.userId;
+      const { userId } = jwt.verify(socket.handshake.auth?.token, process.env.JWT_SECRET);
+      if (!isId(userId)) return next(new Error("Invalid session"));
+      const user = await User.findById(userId).select("name isAI");
+      if (!user || user.isAI) return next(new Error("Invalid session"));
+      socket.userId = String(user._id);
+      socket.data.name = user.name;
       next();
-    } catch (error) {
-      return next(new Error("Invalid token"));
+    } catch {
+      next(new Error("Invalid session"));
     }
   });
 
-  io.on("connection", (socket) => {
-    console.log("Socket connected:", socket.id, "User:", socket.userId);
-
-    // When user connects mark - online
-    // Meaning: userId saved as online
-    // shows onlineUsers list to everyone
-    onlineUsers.set(socket.userId, socket.id);
-    socket.join(socket.userId); // personal room
-
-    io.emit("online-users", Array.from(onlineUsers.keys()));
-
-    // here we join chat room
-    socket.on("join-chat", (chatId) => {
-      if (!chatId) return;
-      socket.join(chatId);
-      console.log(`here ${socket.id} joined chat ${chatId}`);
+  io.on("connection", async (socket) => {
+    const { userId } = socket;
+    socket.once("disconnect", () => {
+      const connections = connectionsByUser.get(userId);
+      if (!connections?.delete(socket.id) || connections.size) return;
+      connectionsByUser.delete(userId);
+      io.emit("online-users", onlineUserIds());
     });
 
-    // typing indicator
-    socket.on("typing", ({ chatId, username }) => {
-      socket.to(chatId).emit("typing", { chatId, username });
-    });
+    await socket.join(userId);
+    if (!socket.connected) return;
 
-    socket.on("stopTyping", ({ chatId }) => {
-      socket.to(chatId).emit("stopTyping", { chatId });
-    });
+    const existing = connectionsByUser.get(userId);
+    if (existing) {
+      existing.add(socket.id);
+      socket.emit("online-users", onlineUserIds());
+    } else {
+      connectionsByUser.set(userId, new Set([socket.id]));
+      io.emit("online-users", onlineUserIds());
+    }
 
-    // If disconnect - remove user from onlineUsers list and anyone can see it
-    socket.on("disconnect", () => {
-      if (socket.userId) {
-        onlineUsers.delete(socket.userId);
-        io.emit("online-users", Array.from(onlineUsers.keys()));
+    let activeChatId;
+    let requestedChatId;
+    let requestVersion = 0;
+    const typingRoom = (chatId) => "chat:" + chatId;
+    const leaveActiveChat = () => {
+      if (!activeChatId) return;
+      socket.to(typingRoom(activeChatId)).emit("stopTyping", { chatId: activeChatId });
+      socket.leave(typingRoom(activeChatId));
+      activeChatId = undefined;
+    };
+
+    socket.on("join-chat", async (chatId) => {
+      if (!isId(chatId)) return;
+      const version = ++requestVersion;
+      requestedChatId = chatId;
+      leaveActiveChat();
+      try {
+        const membership = await findMemberChat(chatId, userId);
+        if (!membership || !socket.connected || version !== requestVersion) return;
+        activeChatId = chatId;
+        await socket.join(typingRoom(chatId));
+      } catch (error) {
+        console.error("Unable to join conversation:", error.message);
       }
     });
+
+    socket.on("leave-chat", (chatId) => {
+      if (requestedChatId !== chatId) return;
+      requestedChatId = undefined;
+      requestVersion++;
+      leaveActiveChat();
+    });
+
+    socket.on("typing", (data) => {
+      if (!activeChatId || data?.chatId !== activeChatId) return;
+      socket.to(typingRoom(activeChatId)).except(userId).emit("typing", {
+        chatId: activeChatId, username: socket.data.name,
+      });
+    });
+
+    socket.on("stopTyping", (data) => {
+      if (!activeChatId || data?.chatId !== activeChatId) return;
+      socket.to(typingRoom(activeChatId)).except(userId).emit("stopTyping", { chatId: activeChatId });
+    });
+
+    socket.on("disconnecting", leaveActiveChat);
   });
 
   return io;

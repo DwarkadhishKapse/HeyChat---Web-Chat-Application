@@ -1,6 +1,6 @@
 import api from "./axios";
 
-export const getUsers = async () => {
-  const res = await api.get("/users");
+export async function getUsers(signal) {
+  const res = await api.get("/users", { signal });
   return res.data;
-};
+}

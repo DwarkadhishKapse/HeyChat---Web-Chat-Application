@@ -1,20 +1,58 @@
 @import "tailwindcss";
 
+:root {
+  color-scheme: dark;
+}
+
 body {
-  @apply bg-black text-white;
+  @apply bg-[#101316] text-zinc-100 antialiased;
 }
 
-@keyframes tickPop {
-  0% {
-    opacity: 0;
-    transform: scale(0.7);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
+:focus-visible {
+  outline: 2px solid var(--color-emerald-400);
+  outline-offset: 2px;
 }
 
-.tick-animate {
-  animation: tickPop 0.25s ease-out;
+.message-text > * + * {
+  margin-top: 0.5rem;
+}
+
+.message-text :is(ul, ol) {
+  padding-inline-start: 1.25rem;
+}
+
+.message-text ul {
+  list-style: disc;
+}
+
+.message-text ol {
+  list-style: decimal;
+}
+
+.message-text a {
+  text-decoration: underline;
+}
+
+.message-text :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 700;
+}
+
+.message-text :is(code, pre) {
+  border-radius: 0.25rem;
+  background: rgb(0 0 0 / 25%);
+}
+
+.message-text pre {
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 0.5rem;
+}
+
+.message-text pre code {
+  background: transparent;
+}
+
+.message-text blockquote {
+  border-inline-start: 2px solid rgb(255 255 255 / 35%);
+  padding-inline-start: 0.5rem;
 }

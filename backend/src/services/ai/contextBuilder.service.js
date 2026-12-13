@@ -1,46 +1,22 @@
 import Message from "../../models/message.model.js";
 
-const SYSTEM_PROMPT = `
-You are HeyAI, a helpful and concise AI assistant inside a chat application.
+const systemPrompt = "You are HeyAI, a helpful chat assistant. Keep replies concise, use short paragraphs, and format with Markdown where it improves readability.";
 
-Rules:
-- Format responses using Markdown.
-- Use short paragraphs.
-- Use bullet points where appropriate.
-- Do NOT write everything in one paragraph.
-- Answer like a normal chat participant.
-`;
+export async function buildAIContext(chatId, prompt) {
+  const messages = await Message.find({
+    chat: chatId,
+    content: { $exists: true, $ne: "" },
+    $or: [
+      { createdAt: { $lt: prompt.createdAt } },
+      { createdAt: prompt.createdAt, _id: { $lte: prompt._id } },
+    ],
+  }).sort({ createdAt: -1, _id: -1 }).limit(20).populate("sender", "isAI");
 
-export const buildAIContext = async (chatId) => {
-  try {
-    if (!chatId) return [];
-    const messages = await Message.find({ chat: chatId })
-      .sort({ createdAt: -1 })
-      .limit(20)
-      .populate("sender", "isAI");
-
-    // AI must see messages from oldest -> newest
-    messages.reverse();
-
-    const context = [
-      {
-        role: "system",
-        content: SYSTEM_PROMPT,
-      },
-    ];
-
-    for (const msg of messages) {
-      //
-      if (!msg.content) continue;
-
-      context.push({
-        role: msg.sender.isAI ? "assistant" : "user",
-        content: msg.content,
-      });
-    }
-    return context;
-  } catch (error) {
-    console.error("Failed to build AI context:", error);
-    return [];
-  }
-};
+  return [
+    { role: "system", content: systemPrompt },
+    ...messages.reverse().filter((message) => message.sender).map((message) => ({
+      role: message.sender.isAI ? "assistant" : "user",
+      content: message.content,
+    })),
+  ];
+}
