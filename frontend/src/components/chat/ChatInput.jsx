@@ -1,238 +1,122 @@
-import React, { useState, useRef, useEffect } from "react";
-import EmojiPicker from "emoji-picker-react";
-import { useAuth } from "../../context/AuthContext";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 
-const ChatInput = ({ onSend, onSendFile, chatId, socket }) => {
-  const { user } = useAuth();
+const EmojiPicker = lazy(() => import("emoji-picker-react"));
+
+export default function ChatInput({ onSend, chatId, socket }) {
   const [message, setMessage] = useState("");
-  const [isTyping, setIsTyping] = useState(false);
+  const [file, setFile] = useState(null);
+  const [preview, setPreview] = useState("");
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
-
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
   const inputRef = useRef(null);
-  const typingTimeoutRef = useRef(null);
+  const fileRef = useRef(null);
+  const typingTimeout = useRef(null);
+  const clientId = useRef(null);
 
-  const fileInputRef = useRef(null);
-  const [selectedFile, setSelectedFile] = useState(null);
-  const [previewUrl, setPreviewUrl] = useState(null);
+  useEffect(() => () => {
+    clearTimeout(typingTimeout.current);
+  }, []);
 
-  const emojiPickerRef = useRef(null);
-  const emojiButtonRef = useRef(null);
+  useEffect(() => () => {
+    if (preview) URL.revokeObjectURL(preview);
+  }, [preview]);
 
-  // handle input change and also typing socket events
-  const handleChange = (e) => {
-    const value = e.target.value;
+  function changeMessage(value) {
+    if (!file) clientId.current = null;
     setMessage(value);
-
-    // emit "typing" only once
-    if (!isTyping && value.trim()) {
-      setIsTyping(true);
-      socket.emit("typing", { chatId, username: user.name });
-    }
-
-    // debounce stop typing
-    clearTimeout(typingTimeoutRef.current);
-    typingTimeoutRef.current = setTimeout(() => {
-      socket.emit("stopTyping", { chatId });
-      setIsTyping(false);
+    if (!socket.connected) return;
+    if (!typingTimeout.current && value.trim()) socket.emit("typing", { chatId });
+    clearTimeout(typingTimeout.current);
+    typingTimeout.current = setTimeout(() => {
+      if (socket.connected) socket.emit("stopTyping", { chatId });
+      typingTimeout.current = null;
     }, 2000);
-  };
+  }
 
-  useEffect(() => {
-    const handleClickOutside = (e) => {
-      if (
-        emojiPickerRef.current &&
-        !emojiPickerRef.current.contains(e.target) &&
-        !emojiButtonRef.current.contains(e.target)
-      ) {
-        setShowEmojiPicker(false);
-      }
-    };
+  function addEmoji({ emoji }) {
+    const input = inputRef.current;
+    const start = input.selectionStart;
+    const end = input.selectionEnd;
+    changeMessage((message.slice(0, start) + emoji + message.slice(end)).slice(0, 4000));
+    setShowEmojiPicker(false);
+    requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.setSelectionRange(start + emoji.length, start + emoji.length);
+    });
+  }
 
-    document.addEventListener("mousedown", handleClickOutside);
-
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, []);
-
-  // when user press "Escape" button, emoji picker close
-  useEffect(() => {
-    const escListener = (e) => {
-      if (e.key === "Escape") {
-        setShowEmojiPicker(false);
-      }
-    };
-
-    document.addEventListener("keydown", escListener);
-    document.addEventListener("keydown", escListener);
-
-    return () => {
-      document.removeEventListener("keydown", escListener);
-    };
-  }, []);
-
-  // handle emoji click -> insert at cursor position
-  const handleEmojiClick = (emojiData) => {
-    const emoji = emojiData.emoji;
-    const cursorPos = inputRef.current.selectionStart;
-
-    const textBefore = message.slice(0, cursorPos);
-    const textAfter = message.slice(cursorPos);
-
-    const updatedMessage = textBefore + emoji + textAfter;
-    setMessage(updatedMessage);
-
-    // here restoring cursor position after emoji insert
-    setTimeout(() => {
-      inputRef.current.focus();
-      inputRef.current.selectionStart = inputRef.current.selectiveEnd =
-        cursorPos + emoji.length;
-    }, 0);
-  };
-
-  const handleSend = () => {
-    // Send file
-    if (selectedFile) {
-      onSendFile(selectedFile);
-      setSelectedFile(null);
-      setPreviewUrl(null);
+  function selectFile(event) {
+    const selected = event.target.files[0];
+    event.target.value = "";
+    if (!selected) return;
+    if (selected.size > 10 * 1024 * 1024) {
+      setError("Files must be 10 MB or smaller.");
       return;
     }
+    setError("");
+    clientId.current = null;
+    setFile(selected);
+    setPreview(/^(image|video)\//.test(selected.type) ? URL.createObjectURL(selected) : "");
+  }
 
-    // Send message
-    if (!message.trim()) return;
-    onSend(message);
-    setMessage("");
+  function clearFile() {
+    clientId.current = null;
+    setFile(null);
+    setPreview("");
+  }
 
-    // stop typing immediately
-    socket.emit("stopTyping", { chatId });
-    setIsTyping(false);
-    clearTimeout(typingTimeoutRef.current);
-  };
-
-  // this function handles file selection and preview logic
-  const handleFileSelect = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-
-    setSelectedFile(file);
-
-    // create preview for image or video
-    if (file.type.startsWith("image") || file.type.startsWith("video")) {
-      const url = URL.createObjectURL(file);
-      setPreviewUrl(url);
-    } else {
-      setPreviewUrl(null);
+  async function submit(event) {
+    event.preventDefault();
+    if (sending || (!file && !message.trim())) return;
+    setSending(true);
+    setError("");
+    clearTimeout(typingTimeout.current);
+    typingTimeout.current = null;
+    if (socket.connected) socket.emit("stopTyping", { chatId });
+    try {
+      clientId.current ??= crypto.randomUUID();
+      await onSend(message.trim(), file, clientId.current);
+      clientId.current = null;
+      if (file) clearFile();
+      else setMessage("");
+    } catch (failure) {
+      setError(failure.response?.data?.message || "Couldn’t send. Your draft is still here.");
+    } finally {
+      setSending(false);
     }
-  };
-
-  useEffect(() => {
-    return () => {
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-    };
-  }, [previewUrl]);
+  }
 
   return (
-    <div className="relative">
-      {/* emoji picker */}
+    <form onSubmit={submit} className="relative shrink-0 border-t border-white/10 bg-[#15191d] px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3" onKeyDown={(event) => {
+      if (event.key === "Escape") setShowEmojiPicker(false);
+    }}>
       {showEmojiPicker && (
-        <div ref={emojiPickerRef} className="absolute bottom-16 left-4 z-50">
-          <EmojiPicker
-            theme="dark"
-            emojiStyle="native"
-            onEmojiClick={handleEmojiClick}
-          />
+        <div className="absolute bottom-full left-0 z-20 max-w-full" aria-label="Emoji picker">
+          <Suspense fallback={<p role="status" className="bg-[#15191d] p-3 text-sm">Loading emojis…</p>}>
+            <EmojiPicker theme="dark" emojiStyle="native" width="min(320px, 100vw)" height={320} onEmojiClick={addEmoji} />
+          </Suspense>
         </div>
       )}
-
-      {/* This is Preview UI for image, video, file */}
-      {selectedFile && (
-        <div className="absolute bottom-20 left-4 right-4 bg-[#1a1a1a] p-3 rounded-xl flex items-center gap-3 shadow-lg">
-          {/* this is image preview */}
-          {selectedFile.type.startsWith("image") && (
-            <img
-              src={previewUrl}
-              alt="preview"
-              className="w-20 h-20 object-cover rounded"
-            />
-          )}
-
-          {/* this is video preview */}
-          {selectedFile.type.startsWith("video") && (
-            <video src={previewUrl} className="w-24 h-20 rounded" muted />
-          )}
-
-          {/* now final- file preview */}
-          {!selectedFile.type.startsWith("image") &&
-            !selectedFile.type.startsWith("video") && (
-              <div className="flex items-center gap-2">
-                <span className="text-2xl">📄</span>
-                <div>
-                  <p className="text-sm">{selectedFile.name}</p>
-                  <p className="text-xs text-gray-400">
-                    {(selectedFile.size / 1024).toFixed(1)}KB
-                  </p>
-                </div>
-              </div>
-            )}
-
-          {/* remove selected file */}
-          <button
-            onClick={() => {
-              setSelectedFile(null);
-              setPreviewUrl(null);
-            }}
-            className="ml-auto text-red-400 hover:text-red-500"
-          >
-            ✕
-          </button>
+      {error && <p role="alert" className="mb-2 text-xs text-rose-300">{error}</p>}
+      {file && (
+        <div className="mb-2 flex items-center gap-2 rounded-lg bg-white/5 px-3 py-2 text-sm">
+          {preview && (file.type.startsWith("image/")
+            ? <img src={preview} alt="" className="size-12 rounded object-cover" />
+            : <video src={preview} muted preload="metadata" className="size-12 rounded object-cover" />)}
+          <span className="min-w-0 flex-1 truncate">{file.name}</span>
+          <button type="button" disabled={sending} onClick={clearFile} className="shrink-0 text-zinc-300 hover:text-white">Remove</button>
         </div>
       )}
-
-      {/* input area */}
-      <div className="h-16 px-4 flex items-center gap-3 border-t border-gray-800 bg-[#0f0f0f]">
-        {/* Emoji Button */}
-        <button
-          ref={emojiButtonRef}
-          onClick={() => setShowEmojiPicker((prev) => !prev)}
-          className="text-xl hover:scale-110 transition"
-        >
-          😊
-        </button>
-        <input
-          ref={inputRef}
-          type="text"
-          placeholder="Type a message..."
-          value={message}
-          onChange={handleChange}
-          onKeyDown={(e) => e.key === "Enter" && handleSend()}
-          className="flex-1 px-4 py-2 rounded-full bg-[#1a1a1a] text-sm outline-none"
-        />
-
-        {/* attach file button */}
-        <button
-          onClick={() => fileInputRef.current.click()}
-          className="text-xl hover:scale-110 transition"
-        >
-          📎
-        </button>
-        <input
-          ref={fileInputRef}
-          type="file"
-          hidden
-          onChange={handleFileSelect}
-        />
-
-        {/* send button */}
-        <button
-          onClick={handleSend}
-          className="bg-green-600 hover:bg-green-700 px-4 py-2 rounded-full text-sm"
-        >
-          {selectedFile ? "Upload" : "Send"}
+      <div className="flex items-center gap-2">
+        <button type="button" disabled={sending} aria-expanded={showEmojiPicker} aria-label="Insert emoji" onClick={() => setShowEmojiPicker((value) => !value)} className="grid size-9 shrink-0 place-items-center rounded-lg text-lg hover:bg-white/10">☺</button>
+        <button type="button" disabled={sending} aria-label="Attach file" onClick={() => fileRef.current.click()} className="grid size-9 shrink-0 place-items-center rounded-lg hover:bg-white/10">📎</button>
+        <input ref={fileRef} type="file" hidden onChange={selectFile} />
+        <input ref={inputRef} value={message} onChange={(event) => changeMessage(event.target.value)} maxLength={4000} readOnly={sending} aria-label="Message" placeholder="Write a message" className="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#101316] px-3 py-2 text-base sm:text-sm" />
+        <button type="submit" disabled={sending || (!file && !message.trim())} className="shrink-0 rounded-xl bg-emerald-400 px-3 py-2 text-sm font-semibold text-emerald-950 hover:bg-emerald-300 disabled:opacity-50">
+          {sending ? "Sending…" : file ? "Upload" : "Send"}
         </button>
       </div>
-    </div>
+    </form>
   );
-};
-
-export default ChatInput;
+}

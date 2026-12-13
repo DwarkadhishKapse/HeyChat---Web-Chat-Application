@@ -6,7 +6,7 @@ The application combines real-time communication, persistent conversation histor
 
 ## Live Demo
 
-- **Application:** [HeyChat](https://heychat-neon.vercel.app)
+- **Application:** [HeyChat](https://heychat-coral.vercel.app/)
 - **Repository:** [GitHub](https://github.com/DwarkadhishKapse/HeyChat---Web-Chat-Application)
 
 ## Features
@@ -20,12 +20,15 @@ The application combines real-time communication, persistent conversation histor
 - Online and offline user status
 - Unread message counts
 - Latest message preview in the chat sidebar
+- Conversation search by contact name or latest message, plus an unread filter
+- Automatic history and sidebar refresh after reconnecting
+- Retryable sends that preserve the current draft and prevent duplicate messages
 - Automatic scrolling to recent messages
 
 ### Media and File Sharing
 
 - Image, video, and document sharing
-- Cloudinary-based media storage
+- Cloudinary-based media storage for supported files up to 10 MB
 - Image and video previews
 - Downloadable file attachments
 - Emoji picker and emoji messaging
@@ -47,7 +50,8 @@ The application combines real-time communication, persistent conversation histor
 - JWT-based authentication
 - Password hashing using bcryptjs
 - Protected application routes
-- Dark-themed, WhatsApp-inspired interface
+- Conversation access restricted to participants
+- Dark interface with mobile-friendly navigation and sign-out
 - Chat background and reusable React components
 
 ## Tech Stack
@@ -107,11 +111,11 @@ Both human and AI conversations use the same database models.
 
 ### Prerequisites
 
-- Node.js and npm
+- Node.js 22.12 or later and npm
 - Git
 - MongoDB database or MongoDB Atlas account
-- Google Gemini API key
-- Cloudinary account
+- Google Gemini API key for HeyAI replies
+- Cloudinary account for attachments
 
 ### 1. Clone the repository
 
@@ -124,7 +128,7 @@ cd HeyChat---Web-Chat-Application
 
 ```bash
 cd backend
-npm install
+npm ci
 ```
 
 Create a `.env` file inside the backend directory and configure the required environment variables.
@@ -133,6 +137,7 @@ Create a `.env` file inside the backend directory and configure the required env
 PORT=5000
 MONGO_URI=your_mongodb_connection_string
 JWT_SECRET=your_jwt_secret
+CLIENT_URL=http://localhost:5173
 GEMINI_API_KEY=your_gemini_api_key
 CLOUDINARY_CLOUD_NAME=your_cloudinary_cloud_name
 CLOUDINARY_API_KEY=your_cloudinary_api_key
@@ -151,7 +156,7 @@ Open a separate terminal from the project root:
 
 ```bash
 cd frontend
-npm install
+npm ci
 ```
 
 Create a `.env` file inside the frontend directory:
@@ -168,7 +173,11 @@ npm run dev
 
 Open `http://localhost:5173` in your browser.
 
-> Environment variable names in the backend example are illustrative. Match them to the names used in the actual backend configuration. Ensure the backend CORS and frontend Socket.IO URL are configured for your local environment. Never commit API keys or `.env` files to GitHub.
+Both apps include a `.env.example` template. Text chat requires MongoDB and a JWT signing secret. Set the Gemini key to enable HeyAI replies and the Cloudinary credentials to enable attachments. Keep real credentials in local environment files or your hosting provider’s secret store.
+
+## Checks
+
+From the repository root, run `npm --prefix frontend run lint` and `npm --prefix frontend run build`. GitHub Actions runs these checks alongside backend syntax checks.
 
 ## Deployment
 
@@ -178,6 +187,8 @@ Open `http://localhost:5173` in your browser.
 | Backend | Render |
 | Database | MongoDB Atlas |
 | Media Storage | Cloudinary |
+
+Set the Vercel project root to `frontend` and set `VITE_API_URL` to the public Render backend origin. On Render, set the root directory to `backend`, use `npm ci` as the build command, and use `npm start` as the start command. Set `CLIENT_URL` on Render to the allowed frontend origins, separated by commas. Deploy the backend first so the current frontend has the attachment and real-time endpoints it expects.
 
 ## Key Learning Outcomes
 

@@ -1,83 +1,46 @@
-import bcrypt from "bcryptjs";
 import User from "../models/user.model.js";
 import { hashPassword, comparePassword } from "../utils/password.js";
 import { generateToken } from "../utils/token.js";
 
+const profile = (user) => ({ _id: user._id, id: user._id, name: user.name, email: user.email });
+const normalizeEmail = (email) => typeof email === "string" ? email.trim().toLowerCase() : "";
+
 export const signup = async (req, res) => {
+  const { name, email, password } = req.body ?? {};
+  const displayName = typeof name === "string" ? name.trim() : "";
+  const address = normalizeEmail(email);
+
+  if (!displayName || displayName.length > 80) {
+    return res.status(400).json({ message: "Enter a name of up to 80 characters" });
+  }
+  if (address.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address) || address.endsWith("@system.local")) {
+    return res.status(400).json({ message: "Enter a valid email address" });
+  }
+  if (typeof password !== "string" || password.length < 6 || Buffer.byteLength(password, "utf8") > 72) {
+    return res.status(400).json({ message: "Use at least 6 characters and at most 72 bytes for your password" });
+  }
+
   try {
-    const { name, email, password } = req.body;
-    if (!name || !email || !password) {
-      return res.status(400).json({ message: "All fields are required" });
-    }
-
-    const existingUser = await User.findOne({ email });
-    if (existingUser) {
-      return res
-        .status(400)
-        .json({ message: "User already exists, Please login." });
-    }
-
-    const hashedPassword = await hashPassword(password);
-
-    const user = await User.create({
-      name,
-      email,
-      password: hashedPassword,
-    });
-
-    console.log("User created successfully");
-
-    res.status(201).json({
-      message: "Signup successful",
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-      },
-    });
+    const user = await User.create({ name: displayName, email: address, password: await hashPassword(password) });
+    res.status(201).json({ message: "Signup successful", user: profile(user) });
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: "Server error" });
+    if (error.code !== 11000) throw error;
+    res.status(400).json({ message: "An account with that email already exists" });
   }
 };
 
 export const login = async (req, res) => {
-  try {
-    let { email, password } = req.body;
-    if (!email || !password) {
-      return res.status(400).json({ message: "All fields are required" });
-    }
-
-    email = email.toLowerCase();
-
-    const user = await User.findOne({ email });
-    if (!user) {
-      return res.status(400).json({ message: "Invalid email or password" });
-    }
-
-    const isMatch = await comparePassword(password, user.password);
-    if (!isMatch) {
-      return res.status(400).json({ message: "Invalid email or password" });
-    }
-    const token = generateToken(user._id);
-
-    res.status(200).json({
-      message: "Login successful",
-      token,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-      },
-    });
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: "Server Error" });
+  const { email, password } = req.body ?? {};
+  const address = normalizeEmail(email);
+  if (!address || typeof password !== "string" || !password) {
+    return res.status(400).json({ message: "Enter your email and password" });
   }
+
+  const user = await User.findOne({ email: address, isAI: { $ne: true } });
+  if (!user || !await comparePassword(password, user.password)) {
+    return res.status(400).json({ message: "Invalid email or password" });
+  }
+  res.json({ message: "Login successful", token: generateToken(user._id), user: profile(user) });
 };
 
-export const getMe = (req, res) => {
-  res.status(201).json({
-    user: req.user,
-  });
-};
+export const getMe = (req, res) => res.json({ user: profile(req.user) });

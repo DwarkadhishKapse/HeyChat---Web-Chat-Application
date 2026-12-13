@@ -1,107 +1,39 @@
 import Message from "../../models/message.model.js";
-import Chat from "../../models/chat.model.js";
+import User from "../../models/user.model.js";
 import { getIO } from "../../socket.js";
-import { heyAIUser } from "../../utils/heyAIUser.js";
-import { buildAIContext } from "../ai/contextBuilder.service.js";
+import { publishMessage } from "../message.service.js";
+import { buildAIContext } from "./contextBuilder.service.js";
 import { getAIReply } from "./gemini.service.js";
 
-// this is helper for fake typing delay
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const pending = new Map();
 
-export const triggerAIResponse = async ({ chatId }) => {
-  let io;
+export async function triggerAIResponse({ chat }) {
+  const bot = await User.findOne({ _id: { $in: chat.participants }, isAI: true }).select("_id");
+  if (!bot) return;
 
-  // if socket is not ready
-  try {
-    io = getIO();
-  } catch (error) {
-    console.log("Socket is not initialized, skipping AI response");
-    return;
-  }
+  const chatId = String(chat._id);
+  const room = getIO()?.to(chat.participants.map(String));
+  const active = pending.get(chatId) ?? 0;
+  pending.set(chatId, active + 1);
+  if (!active) room?.emit("ai-typing-start", { chatId });
 
   try {
-    // Get HeyAI user
-    const heyAI = await heyAIUser();
-
-    // Build AI context (memory)
     const context = await buildAIContext(chatId);
+    if (!context.length) return;
+    const content = await getAIReply(context);
+    if (!content) return;
 
-    if (!context || context.length === 0) {
-      console.warn("AI context is empty");
-      return;
-    }
-
-    // Start typing Indicator (for AI)
-    io.to(chatId).emit("ai-typing-start", { chatId });
-
-    // Get AI reply
-    const aiReply = await getAIReply(context);
-    if (!aiReply) return;
-
-    // Fake typing delay
-    const typingDelay = Math.min(2000, aiReply.length * 30);
-    await sleep(typingDelay);
-
-    // Create AI message
-    const aiMessage = await Message.create({
-      chat: chatId,
-      sender: heyAI._id,
-      content: aiReply,
-      messageType: "text",
-      delivered: true,
-      deliveredAt: new Date(),
+    const message = await Message.create({
+      chat: chatId, sender: bot._id, content, delivered: true, deliveredAt: new Date(),
     });
-
-    // Update chat metadata
-    const chat = await Chat.findById(chatId);
-    if (!chat) return;
-
-    chat.lastMessage = aiReply;
-    chat.lastMessageAt = new Date();
-
-    // Finding human receiver
-    const receiverId = chat.participants.find(
-      (id) => id.toString() !== heyAI._id.toString(),
-    );
-
-    // here Socket logic (same like as other users)
-    const room = io.sockets.adapter.rooms.get(chatId);
-    let receiverInRoom = false;
-
-    if (room) {
-      for (const socketId of room) {
-        const socket = io.sockets.sockets.get(socketId);
-        if (socket?.userId === receiverId.toString()) {
-          receiverInRoom = true;
-          break;
-        }
-      }
-    }
-
-    // Unread Count
-    if (!receiverInRoom) {
-      // get the current unread count (message count)
-      const currentUnread = chat.unreadCount.get(receiverId.toString()) || 0;
-
-      chat.unreadCount.set(receiverId.toString(), currentUnread + 1);
-
-      io.to(receiverId.toString()).emit("unread-count-updated", {
-        chatId,
-        unreadCount: chat.unreadCount.get(receiverId.toString()),
-      });
-    }
-
-    await chat.save();
-
-    // Populate and emit Message
-    const fullAIMessage = await Message.findById(aiMessage._id)
-      .populate("sender", "name email")
-      .populate("chat");
-
-    io.to(chatId).emit("new-message", fullAIMessage);
-  } catch (error) {
-    console.error("AI message flow failed:", error);
+    await publishMessage(chat, message, content);
   } finally {
-    io.to(chatId).emit("ai-typing-stop", { chatId });
+    const remaining = pending.get(chatId) - 1;
+    if (remaining) {
+      pending.set(chatId, remaining);
+    } else {
+      pending.delete(chatId);
+      room?.emit("ai-typing-stop", { chatId });
+    }
   }
-};
+}

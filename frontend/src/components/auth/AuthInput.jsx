@@ -1,15 +1,8 @@
-import React from "react";
-
-const AuthInput = ({ type, placeholder, value, onChange }) => {
+export default function AuthInput({ label, ...props }) {
   return (
-    <input
-      type={type}
-      placeholder={placeholder}
-      value={value}
-      onChange={onChange}
-      className="w-full px-4 py-3 rounded-lg bg-[#1a1a1a] outline-none border border-gray-700 focus:border-green-600 text-sm"
-    />
+    <label className="block text-sm font-medium text-zinc-300">
+      {label}
+      <input {...props} required className="mt-1.5 block w-full rounded-xl border border-white/10 bg-[#101316] px-3 py-2.5 text-base text-white sm:text-sm" />
+    </label>
   );
-};
-
-export default AuthInput;
+}

@@ -31,7 +31,7 @@ export const buildAIContext = async (chatId) => {
 
     for (const msg of messages) {
       //
-      if (!msg.content) continue;
+      if (!msg.content || !msg.sender) continue;
 
       context.push({
         role: msg.sender.isAI ? "assistant" : "user",

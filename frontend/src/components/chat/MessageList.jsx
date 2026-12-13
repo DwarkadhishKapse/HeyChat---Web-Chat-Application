@@ -1,277 +1,169 @@
-import React, { useEffect, useState, useRef, useLayoutEffect } from "react";
-import { TypeAnimation } from "react-type-animation";
-import {
-  getMessages,
-  sendMessage,
-  sendFileMessage,
-  markSeen,
-} from "../../api/message.api";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { getMessages, sendMessage, sendFileMessage, markSeen } from "../../api/message.api";
+import { useAuth } from "../../context/useAuth";
 import MessageBubble from "./MessageBubble";
-import { useAuth } from "../../context/AuthContext";
 import ChatInput from "./ChatInput";
-import socket from "../../socket";
 import ImageModal from "./ImageModal";
 import VideoModal from "./VideoModal";
+import socket from "../../socket";
 
-const MessageList = ({ chatId, onNewMessage }) => {
+function compareMessages(a, b) {
+  return a.createdAt.localeCompare(b.createdAt) || a._id.localeCompare(b._id);
+}
+
+function mergeMessages(previous, next) {
+  const byId = new Map(previous.map((message) => [message._id, message]));
+  for (const message of next) {
+    const existing = byId.get(message._id);
+    byId.set(message._id, {
+      ...existing,
+      ...message,
+      delivered: Boolean(existing?.delivered || message.delivered),
+      seen: Boolean(existing?.seen || message.seen),
+    });
+  }
+  return [...byId.values()].sort(compareMessages);
+}
+
+export default function MessageList({ chatId }) {
   const { user } = useAuth();
+  const userId = user._id ?? user.id;
   const [messages, setMessages] = useState([]);
-  const [showTyping, setShowTyping] = useState(false);
-  const [typingUser, setTypingUser] = useState(null);
-  const [isAITyping, setIsAITyping] = useState(false);
-  const [previewImage, setImagePreview] = useState(null);
-  const [previewVideo, setVideoPreview] = useState(null);
+  const [typing, setTyping] = useState("");
+  const [aiTyping, setAiTyping] = useState(false);
+  const [preview, setPreview] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [connection, setConnection] = useState(0);
+  const [visible, setVisible] = useState(() => !document.hidden);
+  const listRef = useRef(null);
+  const atBottom = useRef(true);
+  const unread = messages.findLast((message) => message.sender?._id !== userId && !message.seen);
 
-  const bottomRef = useRef(null);
-
-  // this useEffect is used - whenever chat changes it load messages
   useEffect(() => {
-    if (!chatId) return;
-
-    setShowTyping(false);
-
-    // reset state on chat change
-    setMessages([]);
-    setLoading(true);
-
-    const fetchMessages = async () => {
+    let request;
+    let typingTimeout;
+    async function refresh() {
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
       try {
-        const data = await getMessages(chatId);
-
-        // IMPORTANT: delivered should NOT come from REST
-        const normalized = data.map((msg) => ({
-          ...msg,
-          delivered:
-            String(msg.sender._id) === String(user._id) ? false : msg.delivered,
-        }));
-
-        setMessages(normalized);
-      } catch (error) {
-        console.error("Failed to load messages");
+        const data = await getMessages(chatId, controller.signal);
+        if (controller.signal.aborted) return;
+        setMessages((previous) => mergeMessages(previous, data));
+        setError("");
+      } catch (failure) {
+        if (!controller.signal.aborted) setError(failure.response?.data?.message || "Couldn’t load messages.");
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
+    }
+
+    const join = () => {
+      socket.emit("join-chat", chatId);
+      refresh();
     };
-
-    fetchMessages();
-
-    markSeen(chatId);
-  }, [chatId, user._id]);
-
-  useEffect(() => {
-    const handleTyping = ({ chatId: typingChatId, username }) => {
-      if (String(typingChatId) === String(chatId)) {
-        setShowTyping(true);
-        setTypingUser(username);
-      }
+    const onConnect = () => {
+      setConnection((value) => value + 1);
+      join();
     };
-
-    const handleStopTyping = ({ chatId: typingChatId }) => {
-      if (String(typingChatId) === String(chatId)) {
-        setShowTyping(false);
-        setTypingUser(null);
-      }
+    const onMessage = (message) => {
+      if (message.chat?._id === chatId) setMessages((previous) => mergeMessages(previous, [message]));
     };
-
-    socket.on("typing", handleTyping);
-    socket.on("stopTyping", handleStopTyping);
+    const onDelivered = (message) => {
+      if (message.chat?._id === chatId) setMessages((previous) => mergeMessages(previous, [message]));
+    };
+    const onSeen = (receipt) => {
+      if (receipt.chatId !== chatId || receipt.readerId === userId) return;
+      setMessages((previous) => previous.map((message) =>
+        message.sender?._id === userId && (!receipt.createdAt || compareMessages(message, { _id: receipt.messageId, createdAt: receipt.createdAt }) <= 0)
+          ? { ...message, seen: true, delivered: true }
+          : message,
+      ));
+    };
+    const onTyping = (event) => {
+      if (event.chatId !== chatId) return;
+      setTyping(event.username);
+      clearTimeout(typingTimeout);
+      typingTimeout = setTimeout(() => setTyping(""), 3500);
+    };
+    const onStopTyping = (event) => { if (event.chatId === chatId) setTyping(""); };
+    const onAiStart = (event) => { if (event.chatId === chatId) setAiTyping(true); };
+    const onAiStop = (event) => { if (event.chatId === chatId) setAiTyping(false); };
+    const onDisconnect = () => { setTyping(""); setAiTyping(false); };
+    const handlers = {
+      connect: onConnect, disconnect: onDisconnect, "new-message": onMessage,
+      "message-delivered": onDelivered, "messages-seen": onSeen,
+      typing: onTyping, stopTyping: onStopTyping, "ai-typing-start": onAiStart, "ai-typing-stop": onAiStop,
+    };
+    Object.entries(handlers).forEach(([event, handler]) => socket.on(event, handler));
+    if (socket.connected) join();
+    else refresh();
 
     return () => {
-      socket.off("typing", handleTyping);
-      socket.off("stopTyping", handleStopTyping);
+      request?.abort();
+      clearTimeout(typingTimeout);
+      Object.entries(handlers).forEach(([event, handler]) => socket.off(event, handler));
+      if (socket.connected) socket.emit("leave-chat", chatId);
     };
-  }, [chatId]);
+  }, [chatId, userId, attempt]);
 
   useEffect(() => {
-    const handleAITypingStart = ({ chatId: typingChatId }) => {
-      if (String(typingChatId) === String(chatId)) {
-        setIsAITyping(true);
-      }
-    };
+    const onVisibility = () => setVisible(!document.hidden);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
 
-    const handleAITypingStop = ({ chatId: typingChatId }) => {
-      if (String(typingChatId) === String(chatId)) {
-        setIsAITyping(false);
-      }
-    };
-
-    socket.on("ai-typing-start", handleAITypingStart);
-    socket.on("ai-typing-stop", handleAITypingStop);
-
-    return () => {
-      socket.off("ai-typing-start", handleAITypingStart);
-      socket.off("ai-typing-stop", handleAITypingStop);
-    };
-  }, [chatId]);
+  const unreadId = unread?._id;
+  const unreadAt = unread?.createdAt;
+  useEffect(() => {
+    if (!visible || !unreadId) return;
+    let active = true;
+    markSeen(chatId, unreadId).then(() => {
+      if (!active) return;
+      setMessages((previous) => previous.map((message) =>
+        message.sender?._id !== userId && compareMessages(message, { _id: unreadId, createdAt: unreadAt }) <= 0
+          ? { ...message, seen: true, delivered: true }
+          : message,
+      ));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [chatId, userId, visible, unreadId, unreadAt, attempt, connection]);
 
   useLayoutEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "auto" });
-  }, [messages, showTyping, isAITyping]);
+    if (atBottom.current && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
+  }, [messages, loading, typing, aiTyping]);
 
-  const handleSendMessage = async (text) => {
-    try {
-      const newMessage = await sendMessage({
-        chatId,
-        content: text,
-      });
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          ...newMessage,
-          delivered: false,
-          seen: false,
-        },
-      ]);
-      onNewMessage(chatId, newMessage.content);
-    } catch (error) {
-      console.error("Failed to send message");
-    }
-  };
-
-  const handleSendFile = async (file) => {
-    const formData = new FormData();
-    formData.append("chatId", chatId);
-    formData.append("file", file);
-
-    try {
-      const newMessage = await sendFileMessage(formData);
-
-      setMessages((prev) => [
-        ...prev,
-        { ...newMessage, delivered: false, seen: false },
-      ]);
-
-      onNewMessage(chatId, "📎 File");
-    } catch (error) {
-      console.error("File send failed");
-    }
-  };
-
-  // Join socket room when chat opens
-  useEffect(() => {
-    if (!chatId) return;
-    socket.emit("join-chat", chatId);
-  }, [chatId]);
-
-  // listen for incoming socket messages
-  useEffect(() => {
-    if (!chatId) return;
-
-    const handleSocketMessage = (message) => {
-      if (String(message.chat._id) !== String(chatId)) return;
-      if (String(message.sender._id) === String(user._id)) return;
-
-      setMessages((prev) => [...prev, message]);
-
-      socket.emit("message-delivered", {
-        messageId: message._id,
-        chatId,
-      });
-
-      markSeen(chatId);
-      onNewMessage(chatId, message.content);
-    };
-
-    socket.on("new-message", handleSocketMessage);
-    return () => socket.off("new-message", handleSocketMessage);
-  }, [chatId, user._id]);
-
-  useEffect(() => {
-    const handleSeen = ({ chatId: seenChatId }) => {
-      if (String(seenChatId) !== String(chatId)) return;
-
-      setMessages((prev) =>
-        prev.map((msg) =>
-          String(msg.sender._id) === String(user._id)
-            ? { ...msg, seen: true, delivered: true }
-            : msg,
-        ),
-      );
-    };
-
-    socket.on("messages-seen", handleSeen);
-    return () => socket.off("messages-seen", handleSeen);
-  }, [chatId, user._id]);
-
-  if (loading) {
-    return (
-      <div className="flex flex-1 items-center justify-center text-gray-400">
-        Loading messages...
-      </div>
-    );
+  async function send(text, file, clientId) {
+    const message = file ? await sendFileMessage(chatId, file, clientId)
+      : await sendMessage({ chatId, content: text, clientId });
+    atBottom.current = true;
+    setMessages((previous) => mergeMessages(previous, [message]));
   }
 
   return (
     <>
-      <div className="flex flex-1 overflow-y-auto flex-col m-4">
-        {messages.map((msg) => (
-          <MessageBubble
-            key={msg._id}
-            message={msg}
-            time={new Date(msg.createdAt).toLocaleTimeString([], {
-              hour: "2-digit",
-              minute: "2-digit",
-            })}
-            isOwn={String(msg.sender._id) === String(user._id)}
-            delivered={msg.delivered}
-            seen={msg.seen}
-            onImageClick={setImagePreview}
-            onVideoClick={setVideoPreview}
+      <div ref={listRef} onScroll={(event) => {
+        const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+        atBottom.current = scrollHeight - scrollTop - clientHeight < 80;
+      }} className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-4 sm:px-6" aria-label="Messages">
+        {loading && <p role="status" className="m-auto text-sm text-zinc-400">Loading messages…</p>}
+        {error && <p role="alert" className="p-3 text-sm text-rose-300">{error} <button type="button" onClick={() => setAttempt((value) => value + 1)} className="underline">Retry</button></p>}
+        {!loading && !error && messages.length === 0 && <p className="m-auto text-sm text-zinc-400">No messages yet. Say hello.</p>}
+        {messages.map((message) => (
+          <MessageBubble key={message._id} message={message}
+            time={new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+            isOwn={message.sender?._id === userId} delivered={message.delivered} seen={message.seen}
+            onImageClick={(url) => setPreview({ type: "image", url })}
+            onVideoClick={(url) => setPreview({ type: "video", url })}
           />
         ))}
-
-        {showTyping && typingUser && (
-          <div className="flex items-center ml-2 text-sm text-gray-300">
-            <span className="mr-1">{typingUser}</span>
-            <TypeAnimation
-              sequence={[".", 300, "..", 300, "...", 600, "", 200]}
-              speed={99}
-              repeat={Infinity}
-              className="tracking-widest select-none"
-            />
-          </div>
-        )}
-
-        {isAITyping && (
-          <div className="ml-2 text-sm text-gray-300 italic">
-            HeyAI is typing
-            <TypeAnimation
-              sequence={[".", 300, "..", 300, "...", 600, "", 200]}
-              speed={99}
-              repeat={Infinity}
-              className="inline-block ml-1 tracking-widest select-none"
-            />
-          </div>
-        )}
-
-        {/* taking message input */}
-        <div ref={bottomRef}></div>
+        {(typing || aiTyping) && <p role="status" className="ml-2 text-xs text-zinc-400">{aiTyping ? "HeyAI" : typing} is typing…</p>}
       </div>
-
-      <ChatInput
-        onSend={handleSendMessage}
-        onSendFile={handleSendFile}
-        socket={socket}
-        chatId={chatId}
-      />
-
-      {previewImage && (
-        <ImageModal
-          imageUrl={previewImage}
-          onClose={() => setImagePreview(null)}
-        />
-      )}
-
-      {previewVideo && (
-        <VideoModal
-          videoUrl={previewVideo}
-          onClose={() => setVideoPreview(null)}
-        />
-      )}
+      <ChatInput onSend={send} chatId={chatId} socket={socket} />
+      {preview?.type === "image" && <ImageModal imageUrl={preview.url} onClose={() => setPreview(null)} />}
+      {preview?.type === "video" && <VideoModal videoUrl={preview.url} onClose={() => setPreview(null)} />}
     </>
   );
-};
-
-export default MessageList;
+}

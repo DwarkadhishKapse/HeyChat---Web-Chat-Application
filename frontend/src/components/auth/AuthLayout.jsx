@@ -1,14 +1,11 @@
-import React from "react";
-
-const AuthLayout = ({ title, children }) => {
+export default function AuthLayout({ title, children }) {
   return (
-    <div className="min-h-screen flex items-center justify-center bg-black">
-      <div className="w-full max-w-md bg-[#0f0f0f] p-8 rounded-2xl border border-gray-800">
-        <h1 className="text-2xl font-semibold text-center mb-6">{title}</h1>
+    <main className="grid min-h-dvh place-items-center bg-[#101316] p-4">
+      <section className="w-full max-w-md rounded-2xl border border-white/10 bg-[#15191d] p-6 shadow-2xl sm:p-8">
+        <p className="mb-5 text-xl font-bold tracking-tight">HeyChat<span className="text-emerald-400">.</span></p>
+        <h1 className="mb-6 text-2xl font-semibold tracking-tight">{title}</h1>
         {children}
-      </div>
-    </div>
+      </section>
+    </main>
   );
-};
-
-export default AuthLayout;
+}

@@ -18,6 +18,7 @@ const messageSchema = new mongoose.Schema(
       trim: true,
       default: "",
     },
+    clientId: String,
 
     // File -> media
     fileUrl: {
@@ -52,6 +53,13 @@ const messageSchema = new mongoose.Schema(
     },
   },
   { timestamps: true },
+);
+
+messageSchema.index({ chat: 1, createdAt: 1, _id: 1 });
+messageSchema.index({ chat: 1, seen: 1, sender: 1 });
+messageSchema.index(
+  { chat: 1, sender: 1, clientId: 1 },
+  { unique: true, partialFilterExpression: { clientId: { $type: "string" } } },
 );
 
 const Message = mongoose.model("Message", messageSchema);

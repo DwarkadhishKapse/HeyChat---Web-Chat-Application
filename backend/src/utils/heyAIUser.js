@@ -1,32 +1,21 @@
+import { randomUUID } from "node:crypto";
 import User from "../models/user.model.js";
-import bcrypt from "bcryptjs";
+import { hashPassword } from "./password.js";
 
-export const heyAIUser = async () => {
+export async function heyAIUser() {
+  const existing = await User.findOne({ isAI: true }).select("_id isAI");
+  if (existing) return existing;
+
   try {
-    // check heyAIUser is already exist or not
-    let heyAIUser = await User.findOne({ isAI: true });
-
-    if (heyAIUser) {
-      return heyAIUser;
-    }
-
-    // Create heyAI user
-    const randomPassword = Math.random().toString(36).slice(-10);
-    const hashedPassword = await bcrypt.hash(randomPassword, 10);
-
-    heyAIUser = await User.create({
-      name: "HeyAI",
-      email: "heyai@system.local",
-      password: hashedPassword,
-      isAI: true,
-      avatar: "",
-    });
-
-    console.log("HeyAI system user created");
-
-    return heyAIUser;
+    return await User.findOneAndUpdate(
+      { email: "heyai@system.local", isAI: true },
+      { $setOnInsert: { name: "HeyAI", password: await hashPassword(randomUUID()) } },
+      { returnDocument: "after", upsert: true },
+    ).select("_id isAI");
   } catch (error) {
-    console.log("Failed to ensure HeyAI user:", error);
-    throw error;
+    if (error.code !== 11000) throw error;
+    const bot = await User.findOne({ isAI: true }).select("_id isAI");
+    if (!bot) throw error;
+    return bot;
   }
-};
+}

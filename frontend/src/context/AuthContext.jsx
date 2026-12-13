@@ -1,39 +1,53 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import { AuthContext } from "./useAuth";
 import api from "../api/axios";
 
-const AuthContext = createContext();
-
-export const AuthProvider = ({ children }) => {
+export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
-
-
-  const fetchMe = async () => {
-    try {
-      const res = await api.get("/auth/me");
-      setUser(res.data.user);
-    } catch (error) {
-      localStorage.removeItem("token");
-      setUser(null);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const [loading, setLoading] = useState(() => Boolean(localStorage.getItem("token")));
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    const token = localStorage.getItem("token");
-    if (token) {
-      fetchMe();
-    } else {
-      setLoading(false);
-    }
+    if (!localStorage.getItem("token")) return;
+    const controller = new AbortController();
+    api.get("/auth/me", { signal: controller.signal })
+      .then(({ data }) => setUser(data.user))
+      .catch((failure) => {
+        if (controller.signal.aborted) return;
+        if (failure.response?.status !== 401) setError("Couldn’t restore your session.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [attempt]);
+
+  useEffect(() => {
+    const clearUser = () => setUser(null);
+    window.addEventListener("heychat:session-expired", clearUser);
+    return () => window.removeEventListener("heychat:session-expired", clearUser);
   }, []);
 
+  function signIn({ token, user }) {
+    localStorage.setItem("token", token);
+    setUser(user);
+  }
+
+  function signOut() {
+    localStorage.removeItem("token");
+    setUser(null);
+  }
+
+  function retrySession() {
+    setError("");
+    setLoading(true);
+    setAttempt((previous) => previous + 1);
+  }
+
   return (
-    <AuthContext.Provider value={{ user, setUser, loading }}>
+    <AuthContext.Provider value={{ user, loading, error, signIn, signOut, retrySession }}>
       {children}
     </AuthContext.Provider>
   );
-};
-
-export const useAuth = () => useContext(AuthContext);
+}

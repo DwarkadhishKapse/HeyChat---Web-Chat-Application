@@ -1,98 +1,139 @@
-import React, { useState } from "react";
+import { useEffect, useState } from "react";
 import ChatLayout from "../components/layout/ChatLayout";
 import Sidebar from "../components/sidebar/Sidebar";
 import ChatHeader from "../components/chat/ChatHeader";
 import MessageList from "../components/chat/MessageList";
 import { getMyChats } from "../api/chat.api";
-import { useEffect } from "react";
+import { markAsDelivered } from "../api/message.api";
 import socket from "../socket";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/useAuth";
 
-const Chat = () => {
-  const { user, loading } = useAuth();
+function putChat(chats, chat) {
+  const existing = chats.find((item) => item._id === chat._id);
+  const newerPreview = existing?.lastMessageAt && existing.lastMessageAt > (chat.lastMessageAt ?? "");
+  const updated = newerPreview
+    ? { ...chat, lastMessage: existing.lastMessage, lastMessageAt: existing.lastMessageAt }
+    : chat;
+  return [updated, ...chats.filter((item) => item._id !== chat._id)].sort((a, b) =>
+    (b.lastMessageAt ?? b.createdAt ?? "").localeCompare(a.lastMessageAt ?? a.createdAt ?? ""),
+  );
+}
 
-  // this state used for - select which chat is currently open
-  const [selectedChat, setSelectedChat] = useState(null);
-
-  const [onlineUsers, setOnlineUsers] = useState([]);
-
-  // --------------------------------------------------
-  /* last message show in sidebar. so, flow is this- 
-    Chat.jsx own chats state and tell MessageList "If you received any new message tell me using onNewMessage(), 
-    I'll update and send last message to Sidebar using props and Sidebar will update it" 
-  */
+export default function Chat() {
+  const { user } = useAuth();
+  const userId = user._id ?? user.id;
+  const [selectedId, setSelectedId] = useState(null);
   const [chats, setChats] = useState([]);
+  const [onlineUsers, setOnlineUsers] = useState([]);
+  const [status, setStatus] = useState("Connecting");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const selectedChat = chats.find((chat) => chat._id === selectedId);
 
-  // --------------------------------------------------
-  // Loads chat when chat page opens
   useEffect(() => {
-    if (!user || loading) return;
-
-    const fetchChats = async () => {
+    let request;
+    let pendingUpdates;
+    async function refreshChats() {
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      const updates = [];
+      pendingUpdates = updates;
       try {
-        const data = await getMyChats();
-        setChats(data);
-      } catch (error) {
-        console.error("Failed to load chats", error);
+        const data = await getMyChats(controller.signal);
+        if (controller.signal.aborted) return;
+        setChats(updates.reduce((list, update) => update(list), data));
+        setError("");
+      } catch (failure) {
+        if (!controller.signal.aborted) setError(failure.response?.data?.message || "Couldn’t load conversations.");
+      } finally {
+        if (!controller.signal.aborted) {
+          pendingUpdates = undefined;
+          setLoading(false);
+        }
+      }
+    }
+
+    const applyUpdate = (update) => {
+      pendingUpdates?.push(update);
+      setChats(update);
+    };
+    const handleConnect = () => {
+      setStatus("Connected");
+      refreshChats();
+    };
+    const handleDisconnect = () => {
+      setStatus("Reconnecting");
+      setOnlineUsers([]);
+    };
+    const handleChatUpdate = (chat) => applyUpdate((previous) => putChat(previous, chat));
+    const handleUnread = ({ chatId, unreadCount }) => applyUpdate((previous) =>
+      previous.map((chat) => chat._id === chatId
+        ? { ...chat, unreadCount: { [userId]: unreadCount } }
+        : chat),
+    );
+    const handleMessage = (message) => {
+      if (message.sender?._id !== userId && !message.delivered) {
+        markAsDelivered(message._id).catch(() => {});
       }
     };
 
-    fetchChats();
-  }, [user, loading]);
+    socket.on("connect", handleConnect);
+    socket.on("disconnect", handleDisconnect);
+    socket.on("connect_error", handleDisconnect);
+    socket.on("online-users", setOnlineUsers);
+    socket.on("chat-updated", handleChatUpdate);
+    socket.on("unread-count-updated", handleUnread);
+    socket.on("new-message", handleMessage);
+    refreshChats();
+    socket.connect();
 
-  useEffect(() => {
-    socket.on("online-users", (users) => {
-      setOnlineUsers(users);
-    });
+    return () => {
+      request?.abort();
+      socket.off("connect", handleConnect);
+      socket.off("disconnect", handleDisconnect);
+      socket.off("connect_error", handleDisconnect);
+      socket.off("online-users", setOnlineUsers);
+      socket.off("chat-updated", handleChatUpdate);
+      socket.off("unread-count-updated", handleUnread);
+      socket.off("new-message", handleMessage);
+      socket.disconnect();
+    };
+  }, [userId, attempt]);
 
-    return () => socket.off("online-users");
-  }, []);
-
-  const handleNewMessage = (chatId, lastMessage) => {
-    setChats((prevChats) => {
-      const updatedChats = prevChats.map((chat) =>
-        String(chat._id) === String(chatId)
-          ? { ...chat, lastMessage, lastMessageAt: new Date() }
-          : chat,
-      );
-
-      // move updated chat to top
-      return updatedChats.sort(
-        (a, b) => new Date(b.lastMessageAt) - new Date(a.lastMessageAt),
-      );
-    });
-  };
-
-  // -----------------------------------------------------
+  function openChat(chat) {
+    setChats((previous) => previous.some((item) => item._id === chat._id) ? previous : putChat(previous, chat));
+    setSelectedId(chat._id);
+  }
 
   return (
     <ChatLayout
+      hasSelection={Boolean(selectedChat)}
       sidebar={
-        // here onSelectChat (Sidebar) tells Chat which chat was clicked
         <Sidebar
           chats={chats}
-          setChats={setChats}
-          selectedChat={selectedChat}
-          onSelectChat={setSelectedChat}
+          loading={loading}
+          error={error}
+          status={status}
+          selectedId={selectedId}
+          onSelectChat={openChat}
+          onRetry={() => setAttempt((value) => value + 1)}
         />
       }
-      chat={
-        selectedChat ? (
-          <>
-            <ChatHeader chat={selectedChat} onlineUsers={onlineUsers} />
-            <MessageList
-              chatId={selectedChat._id}
-              onNewMessage={handleNewMessage}
-            />
-          </>
-        ) : (
-          <div className="flex items-center justify-center flex-1 text-gray-200 text-xl">
-            Select a chat to start messaging
+      chat={selectedChat ? (
+        <>
+          <ChatHeader chat={selectedChat} onlineUsers={onlineUsers} onBack={() => setSelectedId(null)} />
+          <MessageList key={selectedId} chatId={selectedId} />
+        </>
+      ) : (
+        <div className="grid flex-1 place-items-center p-8 text-center">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight">Your messages</h1>
+            <p className="mt-2 text-sm text-zinc-400">Choose a conversation or start a new chat.</p>
           </div>
-        )
-      }
+        </div>
+      )}
     />
   );
-};
-
-export default Chat;
+}

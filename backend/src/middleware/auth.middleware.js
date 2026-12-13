@@ -1,38 +1,23 @@
 import jwt from "jsonwebtoken";
 import User from "../models/user.model.js";
+import { isId } from "./chatAccess.js";
 
-export const protect = async (req, res, next) => {
+export async function protect(req, res, next) {
+  const token = req.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1];
+  if (!token) return res.status(401).json({ message: "Sign in to continue" });
+
+  let userId;
   try {
-    let token;
-
-    if (
-      req.headers.authorization &&
-      req.headers.authorization.startsWith("Bearer")
-    ) {
-      token = req.headers.authorization.split(" ")[1];
-    }
-
-    if (!token) {
-      return res.status(401).json({
-        message: "Not authorized, token missing!",
-      });
-    }
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-    const user = await User.findById(decoded.userId).select("-password");
-    if (!user) {
-      return res.status(401).json({
-        message: "User not found",
-      });
-    }
-
-    req.user = user;
-
-    return next();
-  } catch (error) {
-    console.error("Auth middleware error:", error);
-    res.status(401).json({ message: "Not authorized" });
+    ({ userId } = jwt.verify(token, process.env.JWT_SECRET));
+  } catch {
+    return res.status(401).json({ message: "Your session has expired. Sign in again." });
   }
-};
+  if (!isId(userId)) return res.status(401).json({ message: "Invalid session" });
 
-export default protect
+  const user = await User.findById(userId).select("name email isAI");
+  if (!user || user.isAI) return res.status(401).json({ message: "Invalid session" });
+  req.user = user;
+  next();
+}
+
+export default protect;

@@ -1,24 +1,27 @@
 import api from "./axios";
 
-export const getMessages = async (chatId) => {
-  const res = await api.get(`/messages/${chatId}`);
+export async function getMessages(chatId, signal) {
+  const res = await api.get("/messages/" + chatId, { signal });
   return res.data;
-};
+}
 
-export const sendMessage = async (data) => {
+export async function sendMessage(data) {
   const res = await api.post("/messages", data);
   return res.data;
-};
+}
 
-export const sendFileMessage = async (formData) => {
-  const res = await api.post("/messages/send-file", formData);
+export async function sendFileMessage(chatId, file, clientId) {
+  const form = new FormData();
+  form.append("clientId", clientId);
+  form.append("file", file);
+  const res = await api.post("/messages/" + chatId + "/attachments", form, { timeout: 60000 });
   return res.data;
-};
+}
 
-export const markAsDelivered = async (messageId) => {
+export async function markAsDelivered(messageId) {
   await api.post("/messages/delivered", { messageId });
-};
+}
 
-export const markSeen = async (chatId) => {
-  await api.post("/messages/seen", { chatId });
-};
+export async function markSeen(chatId, messageId) {
+  await api.post("/messages/seen", { chatId, messageId });
+}

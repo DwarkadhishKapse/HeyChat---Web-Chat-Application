@@ -14,53 +14,37 @@ const MessageBubble = ({
 
   const mediaUrl = fileUrl;
 
-  let status = "✓";
-  if (seen) {
-    status = "👀";
-  } else if (delivered) {
-    status = "✓✓";
-  }
+  const status = seen ? "Seen" : delivered ? "Delivered" : "Sent";
 
   return (
     <div
-      className={`max-w-[70%] px-4 py-2 rounded-2xl text-sm mb-2 mr-3
+      className={`max-w-[85%] shrink-0 wrap-anywhere rounded-2xl px-3 py-2 text-sm mb-2 sm:max-w-[70%]
         ${
           isOwn
-            ? "ml-auto bg-green-600 text-white rounded-br-none"
-            : "mr-auto bg-[#1f1f1f] text-white rounded-bl-none"
+            ? "ml-auto bg-emerald-900 text-white rounded-br-md"
+            : "mr-auto bg-[#252a30] text-white rounded-bl-md"
         }`}
     >
       {/* TEXT MESSAGE */}
       {messageType === "text" && (
-        <div className="prose prose-invert max-w-none text-sm">
-          <ReactMarkdown>{content}</ReactMarkdown>
+        <div className="message-text">
+          <ReactMarkdown disallowedElements={["img"]}>{content}</ReactMarkdown>
         </div>
       )}
 
       {/* IMAGE MESSAGE */}
       {messageType === "image" && (
-        <img
-          src={mediaUrl}
-          alt="image"
-          onClick={(e) => {
-            e.stopPropagation();
-            onImageClick && onImageClick(mediaUrl);
-          }}
-          className="rounded-lg max-h-60 cursor-pointer hover:opacity-90"
-        />
+        <button type="button" aria-label="Open image preview" onClick={() => onImageClick(mediaUrl)} className="block rounded-lg">
+          <img src={mediaUrl} alt={fileName || "Image attachment"} loading="lazy" className="max-h-60 rounded-lg hover:opacity-90" />
+        </button>
       )}
 
       {/* VIDEO MESSAGE */}
       {messageType === "video" && (
-        <video
-          src={mediaUrl}
-          controls
-          onClick={(e) => {
-            e.stopPropagation();
-            onVideoClick && onVideoClick(mediaUrl);
-          }}
-          className="rounded-lg max-h-60 cursor-pointer"
-        />
+        <div>
+          <video src={mediaUrl} controls preload="metadata" className="max-h-60 rounded-lg" />
+          <button type="button" onClick={() => onVideoClick(mediaUrl)} className="mt-1 text-xs underline">Open video preview</button>
+        </div>
       )}
 
       {/* FILE MESSAGE */}
@@ -75,9 +59,7 @@ const MessageBubble = ({
           <span className="text-xl">📎</span>
           <div className="max-w-45">
             <p className="text-sm truncate">{fileName}</p>
-            <p className="text-[10px] opacity-60">
-              {(fileSize / 1024).toFixed(1)} KB
-            </p>
+            {Number.isFinite(fileSize) && <p className="text-[10px] opacity-70">{(fileSize / 1024).toFixed(1)} KB</p>}
           </div>
         </a>
       )}
@@ -86,7 +68,9 @@ const MessageBubble = ({
       <div className="flex justify-end items-center gap-1 mt-1">
         <p className="text-[10px] opacity-60">{time}</p>
         {isOwn && (
-          <span className="text-[10px] opacity-70 tick-animate">{status}</span>
+          <span title={status} aria-label={status} className={"text-xs " + (seen ? "text-emerald-200" : "text-zinc-300")}>
+            {delivered || seen ? "✓✓" : "✓"}
+          </span>
         )}
       </div>
     </div>
