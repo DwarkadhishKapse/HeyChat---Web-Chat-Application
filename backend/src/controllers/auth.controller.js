@@ -1,6 +1,7 @@
 import User from "../models/user.model.js";
 import { hashPassword, comparePassword } from "../utils/password.js";
 import { generateToken } from "../utils/token.js";
+import { getIO } from "../socket.js";
 
 const profile = (user) => ({ _id: user._id, id: user._id, name: user.name, email: user.email });
 const normalizeEmail = (email) => typeof email === "string" ? email.trim().toLowerCase() : "";
@@ -23,6 +24,7 @@ export const signup = async (req, res) => {
   try {
     const user = await User.create({ name: displayName, email: address, password: await hashPassword(password) });
     res.status(201).json({ message: "Signup successful", user: profile(user) });
+    getIO()?.emit("people-changed");
   } catch (error) {
     if (error.code !== 11000) throw error;
     res.status(400).json({ message: "An account with that email already exists" });
