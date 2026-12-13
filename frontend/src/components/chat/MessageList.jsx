@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getMessages, sendMessage, sendFileMessage, markSeen } from "../../api/message.api";
 import { useAuth } from "../../context/useAuth";
+import accountId from "../../context/accountId";
 import MessageBubble from "./MessageBubble";
 import ChatInput from "./ChatInput";
 import ImageModal from "./ImageModal";
@@ -27,10 +28,11 @@ function mergeMessages(previous, next) {
 
 export default function MessageList({ chatId }) {
   const { user } = useAuth();
-  const userId = user._id ?? user.id;
+  const userId = accountId(user);
   const [messages, setMessages] = useState([]);
   const [typing, setTyping] = useState("");
   const [aiTyping, setAiTyping] = useState(false);
+  const [aiError, setAiError] = useState("");
   const [preview, setPreview] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -39,7 +41,7 @@ export default function MessageList({ chatId }) {
   const [visible, setVisible] = useState(() => !document.hidden);
   const listRef = useRef(null);
   const atBottom = useRef(true);
-  const unread = messages.findLast((message) => message.sender?._id !== userId && !message.seen);
+  const unread = messages.findLast((message) => accountId(message.sender) !== userId && !message.seen);
 
   useEffect(() => {
     let request;
@@ -77,7 +79,7 @@ export default function MessageList({ chatId }) {
     const onSeen = (receipt) => {
       if (receipt.chatId !== chatId || receipt.readerId === userId) return;
       setMessages((previous) => previous.map((message) =>
-        message.sender?._id === userId && (!receipt.createdAt || compareMessages(message, { _id: receipt.messageId, createdAt: receipt.createdAt }) <= 0)
+        accountId(message.sender) === userId && (!receipt.createdAt || compareMessages(message, { _id: receipt.messageId, createdAt: receipt.createdAt }) <= 0)
           ? { ...message, seen: true, delivered: true }
           : message,
       ));
@@ -89,13 +91,18 @@ export default function MessageList({ chatId }) {
       typingTimeout = setTimeout(() => setTyping(""), 3500);
     };
     const onStopTyping = (event) => { if (event.chatId === chatId) setTyping(""); };
-    const onAiStart = (event) => { if (event.chatId === chatId) setAiTyping(true); };
+    const onAiStart = (event) => {
+      if (event.chatId !== chatId) return;
+      setAiError("");
+      setAiTyping(true);
+    };
     const onAiStop = (event) => { if (event.chatId === chatId) setAiTyping(false); };
+    const onAiError = (event) => { if (event.chatId === chatId) setAiError(event.message); };
     const onDisconnect = () => { setTyping(""); setAiTyping(false); };
     const handlers = {
       connect: onConnect, disconnect: onDisconnect, "new-message": onMessage,
       "message-delivered": onDelivered, "messages-seen": onSeen,
-      typing: onTyping, stopTyping: onStopTyping, "ai-typing-start": onAiStart, "ai-typing-stop": onAiStop,
+      typing: onTyping, stopTyping: onStopTyping, "ai-typing-start": onAiStart, "ai-typing-stop": onAiStop, "ai-error": onAiError,
     };
     Object.entries(handlers).forEach(([event, handler]) => socket.on(event, handler));
     if (socket.connected) join();
@@ -123,7 +130,7 @@ export default function MessageList({ chatId }) {
     markSeen(chatId, unreadId).then(() => {
       if (!active) return;
       setMessages((previous) => previous.map((message) =>
-        message.sender?._id !== userId && compareMessages(message, { _id: unreadId, createdAt: unreadAt }) <= 0
+        accountId(message.sender) !== userId && compareMessages(message, { _id: unreadId, createdAt: unreadAt }) <= 0
           ? { ...message, seen: true, delivered: true }
           : message,
       ));
@@ -133,7 +140,7 @@ export default function MessageList({ chatId }) {
 
   useLayoutEffect(() => {
     if (atBottom.current && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
-  }, [messages, loading, typing, aiTyping]);
+  }, [messages, loading, typing, aiTyping, aiError]);
 
   async function send(text, file, clientId) {
     const message = file ? await sendFileMessage(chatId, file, clientId)
@@ -154,12 +161,13 @@ export default function MessageList({ chatId }) {
         {messages.map((message) => (
           <MessageBubble key={message._id} message={message}
             time={new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-            isOwn={message.sender?._id === userId} delivered={message.delivered} seen={message.seen}
+            isOwn={accountId(message.sender) === userId} delivered={message.delivered} seen={message.seen}
             onImageClick={(url) => setPreview({ type: "image", url })}
             onVideoClick={(url) => setPreview({ type: "video", url })}
           />
         ))}
         {(typing || aiTyping) && <p role="status" className="ml-2 text-xs text-zinc-400">{aiTyping ? "HeyAI" : typing} is typing…</p>}
+        {aiError && <p role="status" className="self-start rounded-xl bg-amber-950/70 px-3 py-2 text-sm text-amber-200">{aiError}</p>}
       </div>
       <ChatInput onSend={send} chatId={chatId} socket={socket} />
       {preview?.type === "image" && <ImageModal imageUrl={preview.url} onClose={() => setPreview(null)} />}

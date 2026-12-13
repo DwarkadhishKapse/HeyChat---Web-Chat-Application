@@ -38,9 +38,7 @@ export const sendMessage = async (req, res) => {
     return resend(res, chat, existing);
   }
   res.status(201).json(await publishMessage(chat, message, content));
-  if (process.env.GEMINI_API_KEY) {
-    triggerAIResponse({ chat }).catch((error) => console.error("AI reply failed:", error.message));
-  }
+  triggerAIResponse({ chat, prompt: message }).catch(() => console.error("Unable to start HeyAI reply"));
 };
 
 export const sendFileMessage = async (req, res) => {

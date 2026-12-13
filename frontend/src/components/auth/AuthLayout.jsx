@@ -1,11 +1,27 @@
-export default function AuthLayout({ title, children }) {
+import "./auth.css";
+
+export default function AuthLayout({ title, description, children }) {
   return (
-    <main className="grid min-h-dvh place-items-center bg-[#101316] p-4">
-      <section className="w-full max-w-md rounded-2xl border border-white/10 bg-[#15191d] p-6 shadow-2xl sm:p-8">
-        <p className="mb-5 text-xl font-bold tracking-tight">HeyChat<span className="text-emerald-400">.</span></p>
-        <h1 className="mb-6 text-2xl font-semibold tracking-tight">{title}</h1>
-        {children}
-      </section>
+    <main className="auth-page">
+      <div className="auth-shell">
+        <aside className="auth-art" aria-label="About HeyChat">
+          <div className="auth-art-copy">
+            <p>Real-time conversations.</p>
+            <span>Chat with friends, share files, and ask HeyAI.</span>
+          </div>
+        </aside>
+        <section className="auth-panel" aria-labelledby="auth-title">
+          <div className="auth-inner">
+            <div className="auth-brand">
+              <img src="/heychat.svg" width="36" height="36" alt="" />
+              <span>HeyChat</span>
+            </div>
+            <h1 id="auth-title">{title}</h1>
+            <p className="auth-description">{description}</p>
+            {children}
+          </div>
+        </section>
+      </div>
     </main>
   );
 }

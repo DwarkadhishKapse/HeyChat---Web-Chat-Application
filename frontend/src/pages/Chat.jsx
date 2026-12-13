@@ -7,6 +7,7 @@ import { getMyChats } from "../api/chat.api";
 import { markAsDelivered } from "../api/message.api";
 import socket from "../socket";
 import { useAuth } from "../context/useAuth";
+import accountId from "../context/accountId";
 
 function putChat(chats, chat) {
   const existing = chats.find((item) => item._id === chat._id);
@@ -21,7 +22,7 @@ function putChat(chats, chat) {
 
 export default function Chat() {
   const { user } = useAuth();
-  const userId = user._id ?? user.id;
+  const userId = accountId(user);
   const [selectedId, setSelectedId] = useState(null);
   const [chats, setChats] = useState([]);
   const [onlineUsers, setOnlineUsers] = useState([]);
@@ -74,7 +75,7 @@ export default function Chat() {
         : chat),
     );
     const handleMessage = (message) => {
-      if (message.sender?._id !== userId && !message.delivered) {
+      if (accountId(message.sender) !== userId && !message.delivered) {
         markAsDelivered(message._id).catch(() => {});
       }
     };
